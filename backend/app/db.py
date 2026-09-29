@@ -1,11 +1,15 @@
 """Database configuration and SQLAlchemy setup."""
 import os
+from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.base import Base
+from app.config import settings
 
 # SQLite database path
-DATABASE_URL = os.getenv('DATABASE_URL', 'sqlite:///./backend/data/heatwatch.db')
+default_database_path = Path(__file__).resolve().parents[1] / "data" / "heatwatch.db"
+default_database_path.parent.mkdir(parents=True, exist_ok=True)
+DATABASE_URL = os.getenv('DATABASE_URL', settings.database_url)
 
 # Create engine
 engine = create_engine(

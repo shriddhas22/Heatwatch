@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     """Application settings."""
     app_name: str = "HeatWatch India"
     debug: bool = True
-    database_url: str = "sqlite:///./backend/data/heatwatch.db"
+    database_url: str = f"sqlite:///{(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data', 'heatwatch.db'))).replace(os.sep, '/')}"
     secret_key: str = "your-secret-key-change-in-production"
     jwt_algorithm: str = "HS256"
     jwt_expiration_hours: int = 24

@@ -26,6 +26,116 @@ DATABASE_URL = 'sqlite:///./backend/data/heatwatch.db'
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(bind=engine)
 
+"""Create a deterministic, local-only HeatWatch demo database.
+
+Run from either the repository root or ``backend`` with:
+    python -m simulators.seed_db
+"""
+import os
+import sys
+from datetime import datetime, timedelta
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from app.auth import get_password_hash
+from app.db import Base, SessionLocal, engine
+from app.models import (Advisory, Approval, AuditLog, Forecast, GriddedData,
+                        MisinformationClaim, ModelRun, Observation, SocialPost,
+                        Station, User)
+from app.utils import calculate_heat_index, classify_heatwave_severity, get_imd_region
+from simulators.aws_simulator import AWSStation
+from simulators.social_generator import SocialPostsGenerator
+
+
+SEED_DATE = datetime(2026, 9, 29, 8, 0, 0)
+REGIONS = ["Northwest India", "West & Central", "East & Northeast", "South Peninsular", "Himalayas"]
+
+
+def seed() -> None:
+    np.random.seed(42)
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    session = SessionLocal()
+    try:
+        users = [
+            User(email="meteorologist@heatwatch.demo", username="meteorologist", password_hash=get_password_hash("password123"), role="Meteorologist"),
+            User(email="admin@heatwatch.demo", username="admin", password_hash=get_password_hash("admin123"), role="Admin"),
+            User(email="viewer@heatwatch.demo", username="viewer", password_hash=get_password_hash("viewer123"), role="Viewer"),
+        ]
+        session.add_all(users)
+
+        stations = []
+        for source in AWSStation.get_fake_stations():
+            station = Station(name=source.name, latitude=source.latitude, longitude=source.longitude,
+                              region=source.region, install_date=source.install_date, status="active")
+            stations.append(station)
+        session.add_all(stations)
+        session.flush()
+
+        rng = np.random.RandomState(42)
+        for station in stations:
+            for day in range(14):
+                timestamp = SEED_DATE - timedelta(days=day)
+                temperature = round(31 + (28 - station.latitude) * 0.25 + rng.normal(0, 1.2), 1)
+                humidity = round(float(np.clip(58 + rng.normal(0, 10), 25, 90)), 1)
+                session.add(Observation(station_id=station.id, timestamp=timestamp,
+                    temperature=temperature, humidity=humidity, heat_index=round(calculate_heat_index(temperature, humidity), 1),
+                    wind_speed=round(float(np.clip(rng.normal(7, 2), 0, 20)), 1), pressure=round(float(rng.normal(1011, 3)), 1),
+                    battery_pct=round(float(rng.uniform(72, 99)), 1), signal_strength=round(float(rng.uniform(68, 99)), 1),
+                    is_anomaly=bool(rng.random() < 0.04)))
+
+        for day in range(7):
+            forecast_date = SEED_DATE + timedelta(days=day)
+            for index, region in enumerate(REGIONS):
+                mean = round(37 + index * 0.8 + 2.2 * np.sin(day / 2), 1)
+                departure = mean - 34
+                probability = round(float(np.clip((mean - 36) / 12, 0.05, 0.88)), 2)
+                severity = classify_heatwave_severity(mean, departure)
+                session.add(Forecast(timestamp=forecast_date, region=region, day_ahead=day + 1,
+                    tmax_mean=mean, tmax_lower=round(mean - 1.8, 1), tmax_upper=round(mean + 1.8, 1),
+                    heatwave_prob=probability, severity_class=severity, model_version="synthetic-v1"))
+
+        for day in range(7):
+            for point in range(12):
+                lat = round(10 + point * 2.1, 1)
+                lon = round(70 + (point % 6) * 4.4, 1)
+                tmax = round(30 + (point % 5) * 2 + np.sin(day) * 1.5, 1)
+                session.add(GriddedData(timestamp=SEED_DATE.date() - timedelta(days=day), latitude=lat, longitude=lon,
+                    tmax=tmax, tmin=round(tmax - 10, 1), departure_from_normal=round(tmax - 33, 1),
+                    imd_region=get_imd_region(lat, lon)))
+
+        generator = SocialPostsGenerator(seed=42, years=1)
+        posts = []
+        for day in range(30):
+            posts.extend(generator.generate_posts_for_date(SEED_DATE - timedelta(days=day), heatwave_intensity=0.45 + (day % 4) * 0.1))
+        session.add_all([SocialPost(**post) for post in posts])
+
+        advisory = Advisory(timestamp=SEED_DATE, region="Northwest India", target_stakeholder="Citizens", language="en",
+            severity="High", date_from=SEED_DATE, date_to=SEED_DATE + timedelta(days=1),
+            actions="Hydrate, avoid peak afternoon heat, and check on vulnerable neighbours.", status="Approved",
+            created_by=users[0].id, updated_by=users[1].id,
+            full_text="High heat alert for Northwest India. Stay hydrated and avoid prolonged outdoor activity.",
+            sms_variant="High heat alert: hydrate and avoid peak afternoon outdoor activity.",
+            social_variant="HeatWatch: Northwest India has a high heat alert. Hydrate and look after vulnerable people.")
+        session.add(advisory)
+        session.flush()
+        session.add(Approval(advisory_id=advisory.id, reviewer_id=users[1].id, action="Approved", comment="Synthetic demo approval"))
+        session.add(ModelRun(model_type="Forecast", version="synthetic-v1", metrics_json={"rmse": 1.8, "mae": 1.2, "f1": 0.84}, status="Success"))
+        session.add(MisinformationClaim(claim_text="Extreme heat can be cured instantly with an unverified tonic.", severity="Medium", confidence=0.91, region="Delhi", spread_velocity=18.0))
+        session.add(AuditLog(user_id=users[1].id, action="Approved advisory", table_name="advisories", record_id=advisory.id, reason="Synthetic seed record"))
+        session.commit()
+        print(f"Seeded {len(stations)} stations, {len(stations) * 14} observations, 35 forecasts, {len(posts)} social posts and demo workflow data.")
+        print("Demo logins: meteorologist@heatwatch.demo / password123 | admin@heatwatch.demo / admin123 | viewer@heatwatch.demo / viewer123")
+    finally:
+        session.close()
+
+
+if __name__ == "__main__":
+    seed()
 
 def seed_users(session):
     """Create demo users."""
@@ -295,4 +405,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    pass
