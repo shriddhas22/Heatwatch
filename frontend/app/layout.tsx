@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
+import 'leaflet/dist/leaflet.css';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'HeatWatch India - Heatwave Intelligence Platform',
-  description: 'Heatwave monitoring, forecasting, and early warning system for India',
+  title: 'HeatWatch — Maharashtra Heat Monitoring and Visualization',
+  description: 'Current and historical weather visualization across Maharashtra, India.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

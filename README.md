@@ -1,6 +1,6 @@
 # HeatWatch India
 
-HeatWatch India is a local-first heatwave intelligence MVP for the KJS-CES-01 academic use case. It combines reproducible synthetic station observations, regional forecasts, social listening, advisory workflow, analytics, and a responsive Next.js operations dashboard. No external data services are required.
+HeatWatch India is a local-first heatwave intelligence MVP for the KJS-CES-01 academic use case. It combines reproducible synthetic station observations, regional forecasts, social listening, advisory workflow, analytics, and a responsive Next.js operations dashboard. The current weather endpoint uses near-real-time data from Open-Meteo numerical weather models, not physical sensors.
 
 ## Quick start on Windows
 
@@ -26,7 +26,7 @@ The seed is deterministic and can be rerun safely. It creates the SQLite databas
 
 ## API surface
 
-- `GET /health`, `GET /stations`, `GET /observations`, `GET /forecasts`
+- `GET /health`, `GET /stations`, `GET /observations`, `GET /forecasts`, `GET /weather/current`
 - `GET /social/posts`, `GET /analytics/summary`, `GET /advisories`
 - `POST /auth/login`, `POST /advisories/generate`, `POST /advisories/{id}/review`
 - `GET /stream/stations` and `GET /stream/social` (Server-Sent Events)

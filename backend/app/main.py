@@ -15,6 +15,13 @@ from app import models
 from app.auth import create_access_token, verify_password, decode_token
 from app.schemas import AdvisoryGenerateRequest, AdvisoryApprovalRequest, LoginRequest
 from app.utils import calculate_heat_index
+from app.services.weather_service import (
+    WeatherServiceError,
+    get_current_weather,
+    get_historical_weather,
+    get_maharashtra_district_weather,
+    get_maharashtra_weather,
+)
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -40,7 +47,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 async def startup_event():
     """Initialize database on app startup."""
     init_db()
-    print("✓ Database initialized")
+    print("Database initialized")
 
 
 def serialize(model):
@@ -76,6 +83,67 @@ async def root():
         "docs": "/docs",
         "openapi": "/openapi.json",
     }
+
+@app.get("/weather/current")
+def current_weather(
+    latitude: float = Query(...),
+    longitude: float = Query(...)
+):
+    """Get model-based near-real-time weather from Open-Meteo."""
+    try:
+        return get_current_weather(latitude, longitude)
+    except WeatherServiceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to fetch current weather from Open-Meteo.",
+        ) from exc
+
+
+@app.get("/weather/maharashtra")
+def maharashtra_weather():
+    """Get model-based near-real-time weather for predefined Maharashtra locations."""
+    result = get_maharashtra_weather()
+    if not result["locations"]:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": "Weather data unavailable for all Maharashtra locations.",
+                "failed_locations": result["failed_locations"],
+            },
+        )
+    return result
+
+
+@app.get("/weather/districts")
+def maharashtra_district_weather():
+    """Get current model-based weather for Maharashtra's 36 districts using representative coordinates."""
+    result = get_maharashtra_district_weather()
+    if not result["districts"]:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": "Weather data unavailable for all Maharashtra districts.",
+                "failed_districts": result["failed_districts"],
+            },
+        )
+    return result
+
+
+@app.get("/weather/historical")
+def historical_weather(
+    latitude: float = Query(...),
+    longitude: float = Query(...),
+    start_date: str = Query(..., description="YYYY-MM-DD"),
+    end_date: str = Query(..., description="YYYY-MM-DD"),
+):
+    """Get historical weather data from Open-Meteo for a date range."""
+    try:
+        return get_historical_weather(latitude, longitude, start_date, end_date)
+    except WeatherServiceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to fetch historical weather from Open-Meteo.",
+        ) from exc
 
 
 @app.post("/auth/login")
