@@ -1,9 +1,11 @@
 """Main FastAPI application and local demo API."""
 import asyncio
 import json
-from datetime import datetime, timedelta
+import re
+from collections import Counter
+from datetime import date, datetime, timedelta
 from typing import Optional
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordBearer
@@ -41,6 +43,21 @@ app.add_middleware(
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
+SOCIAL_DATASET_ID = "heatwave-twitter-search"
+SOCIAL_STOP_WORDS = {
+    "about", "after", "again", "against", "also", "because", "been", "before",
+    "being", "between", "could", "does", "doing", "down", "each", "from",
+    "have", "having", "here", "hers", "him", "into", "its", "just", "more",
+    "most", "other", "over", "same", "some", "such", "than", "that", "them",
+    "then", "there", "these", "they", "this", "those", "through", "under",
+    "very", "what", "when", "where", "which", "while", "will", "with", "would",
+    "your", "you", "are", "and", "but", "for", "not", "the", "was", "were",
+    "who", "why", "how", "our", "out", "too", "has", "had", "his", "her",
+    "she", "him", "you", "all", "can", "did", "don", "got", "let", "may",
+    "one", "two", "use", "get", "now", "off", "any", "its", "via", "www",
+    "com", "http", "https", "twitter", "t", "co", "rt", "heat", "wave",
+    "heatwave", "india", "amp", "bit", "ly", "pic", "dlvr",
+}
 
 
 @app.on_event("startup")
@@ -177,13 +194,140 @@ def forecasts(region: Optional[str] = None, db: Session = Depends(get_db)):
 
 
 @app.get("/social/posts")
-def social_posts(region: Optional[str] = None, sentiment: Optional[str] = None, limit: int = Query(50, le=200), db: Session = Depends(get_db)):
-    query = db.query(models.SocialPost).order_by(models.SocialPost.timestamp.desc())
+def social_posts(
+    response: Response,
+    region: Optional[str] = None,
+    sentiment: Optional[str] = None,
+    language: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    q: Optional[str] = Query(None, min_length=1, max_length=200),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    if q:
+        raise HTTPException(
+            status_code=403,
+            detail="Tweet text search is disabled because the archive's redistribution terms are undocumented.",
+        )
+    query = db.query(models.SocialPost).filter(
+        models.SocialPost.source_dataset == SOCIAL_DATASET_ID
+    ).order_by(models.SocialPost.timestamp.desc(), models.SocialPost.id.desc())
     if region:
         query = query.filter(models.SocialPost.region == region)
     if sentiment:
-        query = query.filter(models.SocialPost.sentiment == sentiment)
-    return [serialize(item) for item in query.limit(limit).all()]
+        query = query.filter(models.SocialPost.sentiment == sentiment.lower())
+    if language:
+        query = query.filter(models.SocialPost.language == language.lower())
+    if start_date:
+        query = query.filter(models.SocialPost.timestamp >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        query = query.filter(models.SocialPost.timestamp < datetime.combine(end_date + timedelta(days=1), datetime.min.time()))
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+    response.headers["X-Total-Count"] = str(query.count())
+    response.headers["X-Offset"] = str(offset)
+    response.headers["X-Limit"] = str(limit)
+    items = query.offset(offset).limit(limit).all()
+    records = []
+    for item in items:
+        record = serialize(item)
+        record["text"] = None
+        record["source_id"] = None
+        record["source_files"] = None
+        records.append(record)
+    return records
+
+
+@app.get("/social/overview")
+def social_overview(db: Session = Depends(get_db)):
+    posts = db.query(models.SocialPost).filter(
+        models.SocialPost.source_dataset == SOCIAL_DATASET_ID
+    )
+    total = posts.count()
+    sentiment_counts = dict(
+        db.query(models.SocialPost.sentiment, func.count(models.SocialPost.id))
+        .filter(models.SocialPost.source_dataset == SOCIAL_DATASET_ID)
+        .group_by(models.SocialPost.sentiment)
+        .all()
+    )
+    term_counts: Counter[str] = Counter()
+    month_counts: Counter[str] = Counter()
+    year_counts: Counter[int] = Counter()
+    timestamps: list[datetime] = []
+    for post in posts.with_entities(
+        models.SocialPost.text,
+        models.SocialPost.sentiment,
+        models.SocialPost.timestamp,
+    ).yield_per(1000):
+        text = re.sub(r"https?://\S+|www\.\S+", " ", post.text or "", flags=re.IGNORECASE)
+        term_counts.update(
+            term.lower()
+            for term in re.findall(r"[A-Za-z]{3,}", text)
+            if term.lower() not in SOCIAL_STOP_WORDS
+        )
+        if post.timestamp:
+            timestamps.append(post.timestamp)
+            month_counts[post.timestamp.strftime("%Y-%m")] += 1
+            year_counts[post.timestamp.year] += 1
+    monthly_counts = []
+    if timestamps:
+        current_month = min(timestamps).replace(day=1)
+        end_month = max(timestamps).replace(day=1)
+        while current_month <= end_month:
+            month_key = current_month.strftime("%Y-%m")
+            monthly_counts.append({"month": month_key, "count": month_counts[month_key]})
+            current_month = (
+                current_month.replace(year=current_month.year + 1, month=1)
+                if current_month.month == 12
+                else current_month.replace(month=current_month.month + 1)
+            )
+    yearly_counts = [
+        {"year": year, "count": year_counts[year]}
+        for year in range(min(year_counts), max(year_counts) + 1)
+    ] if year_counts else []
+    return {
+        "dataset": {
+            "id": SOCIAL_DATASET_ID,
+            "name": "Heatwave-related Twitter search archive",
+            "source_revision": "locally provided Excel workbooks; source release not documented",
+            "platform": "Twitter",
+            "language": "not provided",
+            "source_path": "data/social/Twitter/List/",
+            "license": "not provided with the extracted archive",
+            "description": "Tweets collected in monthly workbooks for the search phrases “heat wave india” and “heatwave india”.",
+            "limitations": [
+                "The provided files include no tweet IDs, author handles, post-level location, or engagement fields.",
+                "The original collector, collection method, timestamp timezone, citation, and dataset license are not documented in the archive.",
+                "Tweet text is retained locally for analysis but removed from API responses; text search and examples are disabled.",
+                "Keyword relevance to India does not establish that a tweet originated in India or Maharashtra.",
+                "Keyword-search results are not a representative sample of public opinion and may include duplicates or query bias.",
+            ],
+        },
+        "total": total,
+        "source_record_count": total,
+        "sentiment_method": {
+            "name": "VADER",
+            "version": "3.3.2",
+            "thresholds": "compound >= 0.05 positive; <= -0.05 negative; otherwise neutral",
+            "note": "Application-calculated exploratory scores; English-oriented, not language-verified, and not validated on this archive.",
+        },
+        "sentiment_counts": {
+            key: sentiment_counts.get(key, 0)
+            for key in ("positive", "neutral", "negative")
+        },
+        "date_range": {
+            "start": min(timestamps).date().isoformat() if timestamps else None,
+            "end": max(timestamps).date().isoformat() if timestamps else None,
+        },
+        "monthly_counts": monthly_counts,
+        "yearly_counts": yearly_counts,
+        "top_terms": [
+            {"term": term, "count": count}
+            for term, count in term_counts.most_common(15)
+        ],
+    }
 
 
 @app.get("/advisories")
@@ -230,7 +374,9 @@ def review_advisory(advisory_id: int, request: AdvisoryApprovalRequest, token: O
 @app.get("/analytics/summary")
 def analytics_summary(db: Session = Depends(get_db)):
     forecasts = db.query(models.Forecast).order_by(models.Forecast.timestamp.desc()).all()
-    posts = db.query(models.SocialPost).all()
+    posts = db.query(models.SocialPost).filter(
+        models.SocialPost.source_dataset == SOCIAL_DATASET_ID
+    ).all()
     latest = forecasts[:len({item.region for item in forecasts})] if forecasts else []
     return {"region_count": len({item.region for item in forecasts}), "station_count": db.query(models.Station).count(),
             "post_count": len(posts), "advisory_count": db.query(models.Advisory).count(),

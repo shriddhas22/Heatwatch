@@ -11,6 +11,7 @@ build/
 
 # Generated files
 backend/data/heatwatch.db
+/data/social/Twitter/
 .env
 .env.local
 .env.*.local
@@ -42,3 +43,4 @@ backend/ml/models/__pycache__/
 # Temp
 *.tmp
 seed_output.log
+/data/social/Twitter.zip

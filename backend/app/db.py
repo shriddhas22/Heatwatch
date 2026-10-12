@@ -34,3 +34,29 @@ def get_db():
 def init_db():
     """Initialize database tables."""
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        columns = {
+            row["name"]
+            for row in connection.exec_driver_sql("PRAGMA table_info(social_posts)").mappings()
+        }
+        additions = {
+            "source_id": "VARCHAR(100)",
+            "source_dataset": "VARCHAR(100)",
+            "source_version": "VARCHAR(100)",
+            "source_files": "JSON",
+            "subreddit": "VARCHAR(100)",
+            "source_labels": "JSON",
+            "annotation_votes": "JSON",
+            "annotation_count": "INTEGER",
+            "unclear_annotation_count": "INTEGER",
+            "sentiment_score": "FLOAT",
+        }
+        for name, column_type in additions.items():
+            if name not in columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE social_posts ADD COLUMN {name} {column_type}"
+                )
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_social_posts_source_id "
+            "ON social_posts (source_id) WHERE source_id IS NOT NULL"
+        )

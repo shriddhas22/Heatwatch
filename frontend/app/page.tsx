@@ -5,9 +5,10 @@ import { Activity, AlertTriangle, BarChart3, Bot, Check, CloudSun, FileText, Lay
 import MaharashtraWeatherMap from '../components/MaharashtraWeatherMap';
 import HistoricalWeatherChart from '../components/HistoricalWeatherChart';
 import MaharashtraDistrictHeatMap from '../components/MaharashtraDistrictHeatMap';
+import SocialAnalysis from '../components/SocialAnalysis';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
-const tabs = [['Command Center', LayoutDashboard], ['Watch', Map], ['Analytics', BarChart3], ['AI Models', Bot], ['AWS Network', Radio], ['Social', Users], ['Advisory Studio', Send], ['Reports / About', FileText]] as const;
+const tabs = [['Command Center', LayoutDashboard], ['Watch', Map], ['Analytics', BarChart3], ['Social', Users], ['Advisory Studio', Send], ['Reports / About', FileText]] as const;
 const regions = ['All regions', 'Northwest India', 'West & Central', 'East & Northeast', 'South Peninsular', 'Himalayas'];
 const fallbackForecasts = [
   { region: 'Northwest India', tmax_mean: 42.4, heatwave_prob: 0.82, severity_class: 'Severe Heatwave' },
@@ -18,7 +19,6 @@ const fallbackForecasts = [
 
 type Forecast = typeof fallbackForecasts[number];
 type Summary = { station_count: number; post_count: number; advisory_count: number; severity_counts: Record<string, number>; average_sentiment: Record<string, number>; latest_forecasts: Forecast[] };
-type Post = { id: number; text: string; region: string; sentiment: string; topic: string; platform: string; language: string; timestamp: string };
 type Station = { id: number; name: string; region: string; status: string; latitude: number; longitude: number };
 type AdvisoryState = { region: string; stakeholder: string };
 type MaharashtraWeatherLocation = {
@@ -43,7 +43,6 @@ export default function Page() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [forecasts, setForecasts] = useState<Forecast[]>(fallbackForecasts);
   const [stations, setStations] = useState<Station[]>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
   const [liveReading, setLiveReading] = useState({ temperature: 36.8, heat_index: 41.2, station: 'Delhi North' });
   const [region, setRegion] = useState('All regions');
   const [toast, setToast] = useState('');
@@ -55,10 +54,9 @@ export default function Page() {
     Promise.all([
       fetch(`${API}/analytics/summary`).then((response) => response.ok ? response.json() : null),
       fetch(`${API}/stations`).then((response) => response.ok ? response.json() : []),
-      fetch(`${API}/social/posts?limit=80`).then((response) => response.ok ? response.json() : []),
-    ]).then(([data, stationData, postData]) => {
+    ]).then(([data, stationData]) => {
       if (data) { setSummary(data); setForecasts(data.latest_forecasts?.length ? data.latest_forecasts : fallbackForecasts); }
-      setStations(stationData); setPosts(postData);
+      setStations(stationData);
     }).catch(() => setToast('API unavailable: showing demo fallback data'));
     const stream = new EventSource(`${API}/stream/stations`);
     stream.addEventListener('reading', (event) => { const reading = JSON.parse((event as MessageEvent).data); setLiveReading(reading); });
@@ -75,24 +73,18 @@ export default function Page() {
     setAdvisoryStatus('Local demo draft prepared');
     setToast('Demonstration draft prepared for review');
   }
-  function simulateRumor() { setPosts((current) => [{ id: Date.now(), text: 'Invented rumor wave: unverified cooling remedy claim', region: 'West & Central', sentiment: 'negative', topic: 'misinformation', platform: 'Platform A', language: 'en', timestamp: new Date().toISOString() }, ...current]); setToast('Synthetic rumor wave injected into the signal feed'); }
-
   const isWeatherPage = active === 'Watch' || active === 'Analytics';
   const pageNotice = active === 'Watch'
     ? 'Current weather-model data across configured Maharashtra locations.'
     : active === 'Analytics'
       ? 'Historical temperature trends and available district weather from Open-Meteo.'
-      : active === 'AWS Network'
-        ? 'Simulated station network — no physical sensor telemetry is connected.'
-        : active === 'AI Models'
-          ? 'AI/ML metrics and training controls are not implemented or evaluated.'
-          : active === 'Social'
-            ? 'Synthetic social-media examples — no real platforms are monitored.'
-            : active === 'Advisory Studio'
-              ? 'Local draft demonstration — not an official warning or government alert.'
-              : active === 'Reports / About'
-                ? 'Project scope, weather data sources, and demonstration-module limitations.'
-                : 'Synthetic dashboard scenario — not live Maharashtra observations or forecasts.';
+      : active === 'Social'
+        ? 'Local heatwave keyword archive; no verified post-level geography or public tweet text.'
+        : active === 'Advisory Studio'
+          ? 'Local draft demonstration — not an official warning or government alert.'
+          : active === 'Reports / About'
+            ? 'Project scope, weather data sources, and demonstration-module limitations.'
+            : 'Synthetic dashboard scenario — not live Maharashtra observations or forecasts.';
 
   return <main className="shell">
     <aside className={mobileNav ? 'sidebar open' : 'sidebar'}><div className="brand"><div className="brand-mark"><Thermometer size={20} /></div><div><strong>HEATWATCH</strong><span>MAHARASHTRA</span></div></div><div className="workspace-label">OPERATIONS DESK</div><nav>{tabs.map(([label, Icon]) => <button key={label} className={active === label ? 'nav-item active' : 'nav-item'} onClick={() => navigate(label)}><Icon size={17} /><span>{label}</span></button>)}</nav><div className="sidebar-foot"><div className="demo-chip"><span className="pulse" />{isWeatherPage ? 'Open-Meteo model data' : 'Demonstration content'}</div><div className="user-row"><div className="avatar">AK</div><div><b>HeatWatch</b><small>Maharashtra</small></div><Settings2 size={16} /></div></div></aside>
@@ -117,9 +109,7 @@ export default function Page() {
       {active === 'Command Center' && <CommandCenter forecasts={filteredForecasts} totals={totals} liveReading={liveReading} onGenerate={() => navigate('Advisory Studio')} />}
       {active === 'Watch' && <Watch />}
       {active === 'Analytics' && <Analytics />}
-      {active === 'AI Models' && <ModelView />}
-      {active === 'AWS Network' && <Network liveReading={liveReading} totals={totals} stations={stations} />}
-      {active === 'Social' && <Social posts={posts} region={region} setRegion={setRegion} onRumor={simulateRumor} />}
+      {active === 'Social' && <SocialAnalysis />}
       {active === 'Advisory Studio' && <AdvisoryStudio status={advisoryStatus} draft={advisoryDraft} advisory={advisory} setAdvisory={setAdvisory} onGenerate={prepareAdvisory} />}
       {active === 'Reports / About' && <Reports />}
       </div>
@@ -159,7 +149,7 @@ function CommandCenter({ forecasts, totals, liveReading, onGenerate }: { forecas
     <div className="kpi-grid">
       <Kpi label="Seeded demo scenarios" value={String(forecasts.length).padStart(2, '0')} detail={`${totals.severe} demo entries with severe labels`} tone="red" />
       <Kpi label="Simulated stream value" value={`${liveReading.temperature.toFixed(1)} °C`} detail="Not a sensor measurement" tone="amber" />
-      <Kpi label="Generated social posts" value={totals.posts.toLocaleString()} detail="Stored local demo records" tone="blue" />
+      <Kpi label="Social records in local archive" value={totals.posts.toLocaleString()} detail="Heatwave keyword search records" tone="blue" />
       <Kpi label="Stored demo advisories" value={String(totals.advisories).padStart(2, '0')} detail="Not official or active alerts" tone="green" />
     </div>
     <div className="grid-two">
@@ -305,36 +295,6 @@ function Network({ liveReading, totals, stations }: { liveReading: { temperature
   </>;
 }
 
-function Social({ posts, region, setRegion, onRumor }: { posts: Post[]; region: string; setRegion: (value: string) => void; onRumor: () => void }) {
-  const [query, setQuery] = useState('');
-  const [sentiment, setSentiment] = useState('All');
-  const filtered = posts.filter((post) => (region === 'All regions' || post.region === region) && (sentiment === 'All' || post.sentiment === sentiment) && (!query || post.text.toLowerCase().includes(query.toLowerCase())));
-
-  return <>
-    <div className="view-heading">
-      <div><span className="section-kicker">SOCIAL DATA / DEMONSTRATION</span><h2>Simulated social feed</h2><p>Explore generated example posts and their assigned demo labels.</p></div>
-      <button className="solid-button" onClick={onRumor}><AlertTriangle size={15} /> Add simulated example post</button>
-    </div>
-    <section className="demo-disclosure" role="note">This page uses generated posts stored in the local database. Platform names, post text, sentiment labels, and topics are synthetic examples; no real social-media platforms are monitored, and this is not measured public sentiment.</section>
-    <div className="social-grid">
-      <Kpi label="Example posts loaded" value={posts.length.toLocaleString()} detail="Sample returned by local API (maximum 80)" tone="blue" />
-      <section className="panel topics"><PanelTitle title="About these examples" icon={<Activity size={16} />} /><p>Sentiment labels and topic text are generated for interface demonstration only. No sentiment percentages or live trend rankings are calculated.</p></section>
-    </div>
-    <section className="panel post-panel">
-      <PanelTitle title="Generated example posts" icon={<Users size={16} />} action={<span className="data-label">{filtered.length} visible in current sample</span>} />
-      <div className="control-strip compact">
-        <label className="search-box"><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search example posts" /></label>
-        <select value={region} onChange={(event) => setRegion(event.target.value)}>{regions.map((item) => <option key={item}>{item}</option>)}</select>
-        <select value={sentiment} onChange={(event) => setSentiment(event.target.value)}><option>All</option><option>positive</option><option>neutral</option><option>negative</option></select>
-      </div>
-      <div className="post-list">
-        {filtered.slice(0, 8).map((post) => <article className="post-row" key={post.id}><div className={`sentiment-mark ${post.sentiment}`} /><div><b>{post.topic}</b><p>{post.text}</p><small>Simulated source: {post.platform} · {post.region} · {post.language}</small></div><span className="status-text">{post.sentiment} demo label</span></article>)}
-        {!filtered.length && <p className="demo-empty-state">No example posts match these filters.</p>}
-      </div>
-    </section>
-  </>;
-}
-
 function AdvisoryStudio({ status, draft, advisory, setAdvisory, onGenerate }: { status: string; draft: string; advisory: AdvisoryState; setAdvisory: (value: AdvisoryState) => void; onGenerate: () => void }) {
   return <>
     <div className="view-heading">
@@ -369,7 +329,7 @@ function Reports() {
       <div className="about-card"><span>04</span><h3>District visualization</h3><p>The Maharashtra district heat map displays available weather data over district boundaries. Unavailable district data remains marked as unavailable.</p></div>
       <div className="about-card"><span>05</span><h3>Representative coordinates</h3><p>Each district request uses a representative coordinate. A value at one coordinate does not establish the exact temperature throughout that district.</p></div>
       <div className="about-card"><span>06</span><h3>Partial data availability</h3><p>Some location or district requests may fail. The maps report partial coverage and do not substitute fabricated temperatures for missing data.</p></div>
-      <div className="about-card"><span>07</span><h3>Demonstration modules</h3><p>The station directory and stream, Command Center scenarios, social posts, and advisory examples use seeded, simulated, or illustrative content. They are not real monitoring results.</p></div>
+      <div className="about-card"><span>07</span><h3>Social archive</h3><p>The Social page analyzes local Twitter search workbooks for heatwave-related India queries. The archive has no verified post-level geography, and its collector and reuse terms are undocumented; tweets are not shown.</p></div>
       <div className="about-card"><span>08</span><h3>AI/model status</h3><p>No operational AI/ML forecast or evaluated model is implemented. The AI Models page does not report experimental accuracy results or perform retraining.</p></div>
     </section>
     <section className="panel methodology">

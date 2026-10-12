@@ -14,12 +14,11 @@ import pandas as pd
 from app.base import Base
 from app.models import (
     User, Station, Observation, GriddedData, Forecast, 
-    SocialPost, Advisory, Approval, Dissemination, AuditLog, ModelRun, MisinformationClaim
+    Advisory, Approval, Dissemination, AuditLog, ModelRun, MisinformationClaim
 )
 from app.auth import get_password_hash
 from simulators.gridded_data import GriddedDataGenerator
 from simulators.aws_simulator import AWSStation
-from simulators.social_generator import SocialPostsGenerator
 
 # Database setup
 DATABASE_URL = 'sqlite:///./backend/data/heatwatch.db'
@@ -44,11 +43,10 @@ if ROOT not in sys.path:
 from app.auth import get_password_hash
 from app.db import Base, SessionLocal, engine
 from app.models import (Advisory, Approval, AuditLog, Forecast, GriddedData,
-                        MisinformationClaim, ModelRun, Observation, SocialPost,
+                        MisinformationClaim, ModelRun, Observation,
                         Station, User)
 from app.utils import calculate_heat_index, classify_heatwave_severity, get_imd_region
 from simulators.aws_simulator import AWSStation
-from simulators.social_generator import SocialPostsGenerator
 
 
 SEED_DATE = datetime(2026, 9, 29, 8, 0, 0)
@@ -108,12 +106,6 @@ def seed() -> None:
                     tmax=tmax, tmin=round(tmax - 10, 1), departure_from_normal=round(tmax - 33, 1),
                     imd_region=get_imd_region(lat, lon)))
 
-        generator = SocialPostsGenerator(seed=42, years=1)
-        posts = []
-        for day in range(30):
-            posts.extend(generator.generate_posts_for_date(SEED_DATE - timedelta(days=day), heatwave_intensity=0.45 + (day % 4) * 0.1))
-        session.add_all([SocialPost(**post) for post in posts])
-
         advisory = Advisory(timestamp=SEED_DATE, region="Northwest India", target_stakeholder="Citizens", language="en",
             severity="High", date_from=SEED_DATE, date_to=SEED_DATE + timedelta(days=1),
             actions="Hydrate, avoid peak afternoon heat, and check on vulnerable neighbours.", status="Approved",
@@ -128,7 +120,7 @@ def seed() -> None:
         session.add(MisinformationClaim(claim_text="Extreme heat can be cured instantly with an unverified tonic.", severity="Medium", confidence=0.91, region="Delhi", spread_velocity=18.0))
         session.add(AuditLog(user_id=users[1].id, action="Approved advisory", table_name="advisories", record_id=advisory.id, reason="Synthetic seed record"))
         session.commit()
-        print(f"Seeded {len(stations)} stations, {len(stations) * 14} observations, 35 forecasts, {len(posts)} social posts and demo workflow data.")
+        print(f"Seeded {len(stations)} stations, {len(stations) * 14} observations, 35 forecasts and demo workflow data.")
         print("Demo logins: meteorologist@heatwatch.demo / password123 | admin@heatwatch.demo / admin123 | viewer@heatwatch.demo / viewer123")
     finally:
         session.close()
@@ -279,46 +271,6 @@ def seed_observations(session):
     print(f"✓ Seeded AWS observations")
 
 
-def seed_social_posts(session):
-    """Generate and seed social media posts."""
-    print("Generating social media posts (~50,000)...")
-    
-    generator = SocialPostsGenerator(seed=42, years=5)
-    start_date = datetime.now() - timedelta(days=365*5)
-    
-    df = generator.generate_full_corpus(start_date)
-    print(f"  Generated {len(df)} posts")
-    
-    # Insert in batches
-    batch_size = 500
-    for i in range(0, len(df), batch_size):
-        batch = df.iloc[i:i+batch_size]
-        for _, row in batch.iterrows():
-            post = SocialPost(
-                timestamp=row['timestamp'],
-                platform=row['platform'],
-                account_handle=row['account_handle'],
-                text=row['text'],
-                region=row['region'],
-                language=row['language'],
-                sentiment=row['sentiment'],
-                emotion=row['emotion'],
-                topic=row['topic'],
-                likes=row['likes'],
-                shares=row['shares'],
-                replies=row['replies'],
-                hashtags=row['hashtags'],
-                is_misinformation=row['is_misinformation'],
-                flagged_reason=row['flagged_reason'],
-            )
-            session.add(post)
-        
-        session.commit()
-        print(f"  ✓ Inserted {i + len(batch)} / {len(df)} social posts")
-    
-    print(f"✓ Seeded social posts")
-
-
 def seed_forecasts(session):
     """Generate sample forecasts."""
     print("Creating sample forecasts...")
@@ -380,8 +332,6 @@ def main():
         seed_gridded_data(session)
         print()
         seed_observations(session)
-        print()
-        seed_social_posts(session)
         print()
         seed_forecasts(session)
         

@@ -102,6 +102,16 @@ class SocialPost(Base):
     hashtags = Column(JSON)  # list of hashtags
     is_misinformation = Column(Boolean, default=False)
     flagged_reason = Column(String(255), nullable=True)
+    source_id = Column(String(100), nullable=True)
+    source_dataset = Column(String(100), nullable=True, index=True)
+    source_version = Column(String(100), nullable=True)
+    source_files = Column(JSON, nullable=True)
+    subreddit = Column(String(100), nullable=True, index=True)
+    source_labels = Column(JSON, nullable=True)
+    annotation_votes = Column(JSON, nullable=True)
+    annotation_count = Column(Integer, nullable=True)
+    unclear_annotation_count = Column(Integer, nullable=True)
+    sentiment_score = Column(Float, nullable=True)
 
 
 class Advisory(Base):
