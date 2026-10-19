@@ -1,16 +1,17 @@
 import type { Metadata } from 'next';
 import 'leaflet/dist/leaflet.css';
 import './globals.css';
+import './drought-pages.css';
 
 export const metadata: Metadata = {
-  title: 'HeatWatch — Maharashtra Heat Monitoring and Visualization',
-  description: 'Current and historical weather visualization across Maharashtra, India.',
+  title: 'Maharashtra Drought Intelligence',
+  description: 'Evidence-grounded agricultural drought intelligence for Maharashtra.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="bg-white dark:bg-heatwatch-navy text-gray-900 dark:text-gray-100">
+      <body>
         {children}
       </body>
     </html>

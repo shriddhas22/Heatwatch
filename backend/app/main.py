@@ -24,6 +24,7 @@ from app.services.weather_service import (
     get_maharashtra_district_weather,
     get_maharashtra_weather,
 )
+from app.api.drought import router as drought_router
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -40,6 +41,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(drought_router)
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)

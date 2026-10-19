@@ -44,3 +44,6 @@ backend/ml/models/__pycache__/
 *.tmp
 seed_output.log
 /data/social/Twitter.zip
+/data/drought/raw/
+/data/drought/processed/
+/data/drought/artifacts/

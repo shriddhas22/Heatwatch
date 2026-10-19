@@ -1,0 +1,25 @@
+{
+  "task": "next_day_rainfall_forecast",
+  "input": "data\\drought\\processed\\maharashtra_rainfall.csv",
+  "train_rows": 1152,
+  "test_rows": 324,
+  "features": [
+    "region_id",
+    "rainfall_lag_1d",
+    "rainfall_lag_2d",
+    "rainfall_lag_3d",
+    "rainfall_lag_7d",
+    "rainfall_7d_mean",
+    "rainfall_14d_mean",
+    "day_sin",
+    "day_cos"
+  ],
+  "split_date": "2026-10-04",
+  "metrics": {
+    "mae_mm": 2.641517209054092,
+    "rmse_mm": 4.156396734620873,
+    "r2": -993.192780860342
+  },
+  "artifact": "rainfall_forecaster.joblib",
+  "random_state": 42
+}

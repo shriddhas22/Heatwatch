@@ -58,3 +58,14 @@ npm --prefix frontend run build
 ```
 
 The dashboard includes Command Center, Watch, Analytics, AI Models, AWS Network, Social, Advisory Studio, and Reports / About views. Model predictions and station telemetry remain demonstrations and should not be used for operational or medical decisions. Social archive provenance, analysis methodology, privacy handling, and limitations are disclosed on the Social page.
+
+## Rainfall anomaly experiment
+
+The separate historical-rainfall experiment uses the locally generated IMD RF25 grid-cell dataset. It trains and evaluates an Isolation Forest at grid-cell/day resolution; it does not change the rule-based drought assessment or produce district predictions. The dataset, model, and generated reports remain under ignored `data/drought/` paths.
+
+```powershell
+$env:PYTHONPATH = 'backend'
+.\.venv\Scripts\python.exe -m scripts.train_rainfall_anomaly
+```
+
+See [the experiment methodology and interpretation](docs/RAINFALL_ANOMALY_EXPERIMENT.md) for feature definitions, temporal splits, baseline, artifacts, and limitations.
