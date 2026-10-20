@@ -1,16 +1,97 @@
-# Drought API
+# HeatWatch India · API Reference
 
-All routes are mounted below `/api/drought` and are included in FastAPI OpenAPI documentation.
+The backend exposes a high-performance FastAPI service providing REST endpoints, machine learning inference, and Server-Sent Events (SSE) live telemetry streams.
 
-- `GET /health`: component and dataset status.
-- `GET /regions`: regions represented by loaded observations.
-- `GET /overview`: coverage, latest date, and category counts. Empty values mean no verified observations are loaded.
-- `GET /regions/{region_id}`: observations and rule-based assessments for one region; returns 404 when unavailable.
-- `GET /regions/{region_id}/history`: same verified historical observations and assessments for a region.
-- `GET /regions/{region_id}/anomalies`: explicit `not_trained` response until an autoencoder artifact is trained.
-- `POST /assess`: validate and assess one observation. Required fields are `region_id` and `observation_date`; environmental fields are optional and never invented.
-- `POST /explain`: explain an existing assessment using retrieved evidence or explicitly report that no evidence matched.
-- `GET /sources`: dataset source metadata and verification status.
-- `GET /model-status`: baseline, classifier, autoencoder, and RAG availability.
+Interactive Swagger/OpenAPI documentation is available at:
+`http://127.0.0.1:8000/docs`
 
-The API does not expose secrets or internal tracebacks. `POST /assess` uses Pydantic validation and returns a structured method, indicators, evidence, and limitations.
+---
+
+## 1. Core Weather & Station Endpoints
+
+| Method | Endpoint | Description | Parameters / Payload |
+|---|---|---|---|
+| `GET` | `/health` | Service health status and database connectivity | None |
+| `GET` | `/stations` | List all 30 automatic weather stations | Query: `state`, `status` |
+| `GET` | `/stations/{station_id}` | Detailed metadata for a specific station | Path: `station_id` |
+| `GET` | `/observations` | Station observations with calculated heat index | Query: `station_id`, `limit` (default 50) |
+| `GET` | `/forecasts` | Multi-day regional heatwave forecasts | Query: `region` |
+| `GET` | `/analytics/summary` | High-level operations summary metrics | None |
+
+---
+
+## 2. Near-Real-Time Weather Services (Open-Meteo)
+
+Multi-threaded with a 5-minute thread-safe in-memory TTL cache to prevent upstream rate limiting.
+
+| Method | Endpoint | Description | Parameters / Payload |
+|---|---|---|---|
+| `GET` | `/weather/current` | Numerical weather snapshot for specific coordinates | Query: `latitude`, `longitude` |
+| `GET` | `/weather/historical` | Historical reanalysis records for a date range | Query: `latitude`, `longitude`, `start_date`, `end_date` |
+| `GET` | `/weather/maharashtra` | Aggregate state weather overview | None |
+| `GET` | `/weather/districts` | Live weather across all 36 Maharashtra districts | None |
+
+---
+
+## 3. Real-Time Telemetry Streams (Server-Sent Events)
+
+| Method | Endpoint | Event Name | Payload Format |
+|---|---|---|---|
+| `GET` | `/stream/stations` | `reading` | JSON: `{ timestamp, station, temperature, humidity, heat_index, air_quality_index }` |
+| `GET` | `/stream/social` | `social_pulse` | JSON: `{ timestamp, query, post_count, sentiment_breakdown }` |
+
+---
+
+## 4. Early-Warning Advisory Studio
+
+Role-based advisory generation, review, and dissemination system.
+
+| Method | Endpoint | Description | Payload |
+|---|---|---|---|
+| `GET` | `/advisories` | List all generated advisories and drafts | None |
+| `POST` | `/advisories/generate` | Generate rule-based or model-guided advisory | JSON: `{ region, target_stakeholder, language, severity }` |
+| `POST` | `/advisories/{id}/review` | Transition advisory state (Approved / Disseminated / Rejected) | Path: `id`, JSON: `{ action, comment }` |
+
+---
+
+## 5. Social Sentiment & Public Perception
+
+Analyzes historical social media records using VADER sentiment analysis and NLP keyword extraction.
+
+| Method | Endpoint | Description | Parameters / Payload |
+|---|---|---|---|
+| `GET` | `/social/overview` | Total volume, sentiment breakdown, and top keywords | None |
+| `GET` | `/social/posts` | Paginated records (text redacted for privacy) | Query: `sentiment`, `start_date`, `end_date`, `limit`, `offset` |
+| `GET` | `/social/timeline` | Time-series post volume aggregated by period | Query: `interval` (daily/monthly) |
+
+---
+
+## 6. Authentication (Local Role-Based Access Control)
+
+| Method | Endpoint | Description | Payload |
+|---|---|---|---|
+| `POST` | `/auth/login` | Authenticate and obtain JWT access token | Form: `username`, `password` |
+
+**Preconfigured Demo Credentials:**
+- Meteorologist: `meteorologist@heatwatch.demo` / `password123`
+- Administrator: `admin@heatwatch.demo` / `admin123`
+- Public Viewer: `viewer@heatwatch.demo` / `viewer123`
+
+---
+
+## 7. Drought Intelligence & ML Anomaly Service (`/api/drought`)
+
+| Method | Endpoint | Description | Parameters / Payload |
+|---|---|---|---|
+| `GET` | `/api/drought/health` | Drought module health and loaded model statuses | None |
+| `GET` | `/api/drought/regions` | List of 36 Maharashtra districts with observations | None |
+| `GET` | `/api/drought/overview` | Aggregate dataset statistics and category counts | None |
+| `GET` | `/api/drought/regions/{region_id}` | District rainfall observations and rule assessments | Path: `region_id` |
+| `GET` | `/api/drought/model-comparison/overview` | Scored rows, anomaly counts, and model overlap | Query: `region_id` |
+| `GET` | `/api/drought/model-comparison/timeline` | Daily average rainfall and dual-model anomaly flags | Query: `region_id` |
+| `GET` | `/api/drought/model-comparison/observations`| Filterable table of flagged observation records | Query: `region_id`, `model`, `anomaly_only`, `limit` |
+| `GET` | `/api/drought/forecast` | Next-day ML rainfall forecast and held-out MAE | Query: `region_id` |
+| `POST` | `/api/drought/assess` | Validate and score a single custom observation | JSON: `ObservationInput` |
+| `POST` | `/api/drought/explain` | Evidence-based explanation for a risk assessment | JSON: `{ assessment, question }` |
+| `POST` | `/api/drought/assistant` | Grounded climate Q&A via TF-IDF/BM25 & Groq | JSON: `{ assessment, question }` |
+| `GET` | `/api/drought/sources` | Environmental datasets, provenance, and readiness | None |

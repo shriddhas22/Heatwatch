@@ -40,10 +40,14 @@ out/
 backend/ml/models/__pycache__/
 *.pkl
 
+# Root package lock ignore (frontend has its own)
+/package-lock.json
+
 # Temp
 *.tmp
 seed_output.log
 /data/social/Twitter.zip
 /data/drought/raw/
-/data/drought/processed/
+/data/drought/processed/*
+!/data/drought/processed/maharashtra_rainfall.csv
 /data/drought/artifacts/

@@ -64,24 +64,16 @@ class ExplainInput(BaseModel):
 
 @router.get("/health")
 def health() -> dict[str, Any]:
-<<<<<<< Updated upstream
-    return {"status": "ok", "application": "Drought Intelligence", "dataset_loaded": bool(_observations), "models": {"baseline": "available", "ml_classifier": "not_trained", "autoencoder": "not_trained", "rag": "available_empty_index"}}
-=======
     obs = get_current_observations()
-    rag_state = "available" if RETRIEVER.documents else "available_empty_index"
+    rag_state = "available" if _retriever.documents else "available_empty_index"
     return {"status": "ok", "application": "Drought Intelligence", "dataset_loaded": bool(obs), "models": {"baseline": "available", "ml_classifier": "not_trained", "autoencoder": "not_trained", "rag": rag_state}}
->>>>>>> Stashed changes
 
 
 @router.get("/regions")
 def regions() -> dict[str, Any]:
-<<<<<<< Updated upstream
-    return {"regions": sorted({item["region_id"] for item in _observations}), "count": len({item["region_id"] for item in _observations})}
-=======
     obs = get_current_observations()
     region_ids = {item["region_id"] for item in obs}
     return {"regions": sorted(region_ids), "count": len(region_ids)}
->>>>>>> Stashed changes
 
 
 @router.get("/overview")
