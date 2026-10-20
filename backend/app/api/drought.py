@@ -19,16 +19,25 @@ from app.services.drought.rainfall_forecast import RainfallForecast
 
 router = APIRouter(prefix="/api/drought", tags=["Drought Intelligence"])
 PROCESSED_OBSERVATIONS = Path(__file__).resolve().parents[3] / "data" / "drought" / "processed" / "maharashtra_rainfall.csv"
+FALLBACK_OBSERVATIONS = Path(__file__).resolve().parents[2] / "data" / "ml" / "rainfall-anomaly" / "training_scores.csv"
 
 
 def _load_observations() -> list[dict[str, Any]]:
-    if not PROCESSED_OBSERVATIONS.exists():
+    path = PROCESSED_OBSERVATIONS if PROCESSED_OBSERVATIONS.exists() else FALLBACK_OBSERVATIONS
+    if not path.exists():
         return []
     import pandas as pd
 
-    frame = pd.read_csv(PROCESSED_OBSERVATIONS)
+    frame = pd.read_csv(path)
     frame["observation_date"] = pd.to_datetime(frame["observation_date"], errors="raise").dt.date
     return frame.where(frame.notna(), None).to_dict(orient="records")
+
+
+def get_current_observations() -> list[dict[str, Any]]:
+    global _observations
+    if _observations is None:
+        _observations = _load_observations()
+    return _observations
 
 
 _observations: list[dict[str, Any]] = _load_observations()
@@ -55,27 +64,41 @@ class ExplainInput(BaseModel):
 
 @router.get("/health")
 def health() -> dict[str, Any]:
+<<<<<<< Updated upstream
     return {"status": "ok", "application": "Drought Intelligence", "dataset_loaded": bool(_observations), "models": {"baseline": "available", "ml_classifier": "not_trained", "autoencoder": "not_trained", "rag": "available_empty_index"}}
+=======
+    obs = get_current_observations()
+    rag_state = "available" if RETRIEVER.documents else "available_empty_index"
+    return {"status": "ok", "application": "Drought Intelligence", "dataset_loaded": bool(obs), "models": {"baseline": "available", "ml_classifier": "not_trained", "autoencoder": "not_trained", "rag": rag_state}}
+>>>>>>> Stashed changes
 
 
 @router.get("/regions")
 def regions() -> dict[str, Any]:
+<<<<<<< Updated upstream
     return {"regions": sorted({item["region_id"] for item in _observations}), "count": len({item["region_id"] for item in _observations})}
+=======
+    obs = get_current_observations()
+    region_ids = {item["region_id"] for item in obs}
+    return {"regions": sorted(region_ids), "count": len(region_ids)}
+>>>>>>> Stashed changes
 
 
 @router.get("/overview")
 def overview() -> dict[str, Any]:
-    dates = [item["observation_date"] for item in _observations]
-    assessments = [assess(item) for item in _observations]
+    obs = get_current_observations()
+    dates = [item["observation_date"] for item in obs]
+    assessments = [assess(item) for item in obs]
     counts: dict[str, int] = {}
     for item in assessments:
         counts[item["category"]] = counts.get(item["category"], 0) + 1
-    return {"regions": len({item["region_id"] for item in _observations}), "observations": len(_observations), "assessed": sum(item["category"] != "No assessment" for item in assessments), "category_counts": counts, "latest_observation_date": max(dates).isoformat() if dates else None, "data_status": "loaded" if _observations else "no_verified_observations_loaded"}
+    return {"regions": len({item["region_id"] for item in obs}), "observations": len(obs), "assessed": sum(item["category"] != "No assessment" for item in assessments), "category_counts": counts, "latest_observation_date": max(dates).isoformat() if dates else None, "data_status": "loaded" if obs else "no_verified_observations_loaded"}
 
 
 @router.get("/regions/{region_id}")
 def region(region_id: str) -> dict[str, Any]:
-    records = [item for item in _observations if item["region_id"].casefold() == region_id.casefold()]
+    obs = get_current_observations()
+    records = [item for item in obs if item["region_id"].casefold() == region_id.casefold()]
     if not records:
         raise HTTPException(status_code=404, detail="No verified observations are available for this region")
     return {"region_id": region_id, "observations": records, "assessments": [assess(item) for item in records]}

@@ -44,7 +44,7 @@ from app.auth import get_password_hash
 from app.db import Base, SessionLocal, engine
 from app.models import (Advisory, Approval, AuditLog, Forecast, GriddedData,
                         MisinformationClaim, ModelRun, Observation,
-                        Station, User)
+                        SocialPost, Station, User)
 from app.utils import calculate_heat_index, classify_heatwave_severity, get_imd_region
 from simulators.aws_simulator import AWSStation
 
@@ -119,8 +119,57 @@ def seed() -> None:
         session.add(ModelRun(model_type="Forecast", version="synthetic-v1", metrics_json={"rmse": 1.8, "mae": 1.2, "f1": 0.84}, status="Success"))
         session.add(MisinformationClaim(claim_text="Extreme heat can be cured instantly with an unverified tonic.", severity="Medium", confidence=0.91, region="Delhi", spread_velocity=18.0))
         session.add(AuditLog(user_id=users[1].id, action="Approved advisory", table_name="advisories", record_id=advisory.id, reason="Synthetic seed record"))
+
+        sample_posts_data = [
+            ("Unprecedented heatwave across Maharashtra and Vidarbha, temperatures crossing 44 degrees in Nagpur today. Stay hydrated!", "negative", "Nagpur", "health", 42, 12, datetime(2026, 5, 12, 14, 30)),
+            ("Heat stroke advisory issued by local health department. Avoid stepping out between 12 PM and 4 PM.", "negative", "Pune", "health", 65, 34, datetime(2026, 5, 13, 11, 0)),
+            ("Water tankers deployed in affected rural areas providing emergency relief to farmers amidst soaring temperatures.", "positive", "Nashik", "water", 29, 8, datetime(2026, 5, 14, 16, 20)),
+            ("IMD heatwave alert extended for northern and central districts. High humidity making apparent temperatures dangerous.", "negative", "Mumbai", "weather", 51, 19, datetime(2026, 5, 15, 9, 45)),
+            ("Community cool zones and hydration centers opened at railway stations. Great initiative by municipal authorities!", "positive", "Mumbai", "health", 88, 41, datetime(2026, 5, 16, 13, 15)),
+            ("Power grid holding steady despite record AC loads during afternoon peak heat.", "neutral", "Maharashtra", "power", 14, 3, datetime(2026, 5, 17, 15, 0)),
+            ("Pre-monsoon showers bring much needed relief to drought-prone regions in Marathwada! Temperature drops by 5 degrees.", "positive", "Aurangabad", "weather", 112, 53, datetime(2026, 6, 2, 18, 30)),
+            ("Farmers advised to protect livestock with shaded shelters and adequate hydration during peak sunshine hours.", "neutral", "Ahmednagar", "farming", 33, 15, datetime(2026, 6, 5, 10, 10)),
+            ("Schools adjust morning timings in response to municipal heat action plan.", "neutral", "Solapur", "school", 47, 21, datetime(2026, 6, 8, 8, 0)),
+            ("Heavy heat stress reported in agricultural fields. Seeking government compensation for early crop withering.", "negative", "Amravati", "farming", 76, 38, datetime(2026, 6, 10, 17, 45)),
+            ("Cool breeze and cloudy skies today, feels like early monsoon might arrive on schedule.", "positive", "Kolhapur", "weather", 58, 22, datetime(2026, 6, 12, 16, 0)),
+            ("Hospital emergency wards set up dedicated heat stroke stabilization beds with ice baths and ORS.", "neutral", "Nagpur", "health", 94, 27, datetime(2026, 6, 15, 12, 30)),
+            ("Severe heatwave conditions predicted for Vidarbha over the next 48 hours. Red alert issued.", "negative", "Vidarbha", "weather", 130, 84, datetime(2026, 6, 18, 7, 30)),
+            ("Tree plantation drive launched across urban heat islands in Pune to reduce surface temperatures.", "positive", "Pune", "environment", 71, 30, datetime(2026, 7, 1, 11, 20)),
+            ("Drought monitoring bulletin: Soil moisture deficits observed in eastern districts.", "negative", "Beed", "drought", 40, 19, datetime(2026, 7, 15, 14, 10)),
+            ("Good rain recorded across Western Ghats, reservoirs showing initial inflows.", "positive", "Ratnagiri", "water", 105, 44, datetime(2026, 8, 1, 19, 0)),
+            ("Weather update: Normal temperatures observed across Maharashtra meteorological subdivisions today.", "neutral", "Maharashtra", "weather", 22, 6, datetime(2026, 9, 20, 10, 0)),
+            ("HeatWatch alert: Thermal comfort index elevated due to post-monsoon humidity spikes.", "negative", "Thane", "health", 39, 14, datetime(2026, 9, 25, 13, 40)),
+            ("Automated weather station network operating normally, real-time data feeding municipal dashboards.", "positive", "Maharashtra", "technology", 19, 5, datetime(2026, 9, 28, 16, 50)),
+            ("Solar power generation touches record peak as clear skies prevail across central plains.", "positive", "Dhule", "power", 62, 17, datetime(2026, 9, 29, 12, 10)),
+        ]
+
+        social_posts = []
+        for idx, (text, sentiment, reg, topic, likes, shares, ts) in enumerate(sample_posts_data):
+            score = 0.55 if sentiment == "positive" else (-0.62 if sentiment == "negative" else 0.0)
+            social_posts.append(SocialPost(
+                timestamp=ts,
+                platform="Twitter",
+                account_handle=f"@heatwatch_user_{idx+1}",
+                text=text,
+                region=reg,
+                language="en",
+                sentiment=sentiment,
+                emotion="concern" if sentiment == "negative" else ("hope" if sentiment == "positive" else "neutral"),
+                topic=topic,
+                likes=likes,
+                shares=shares,
+                replies=likes // 3,
+                hashtags=["#Heatwave", "#Maharashtra", "#WeatherUpdate", f"#{topic.title()}"],
+                source_id=f"seed-{idx+1:03d}",
+                source_dataset="heatwave-twitter-search",
+                source_version="local-seed",
+                source_files=["seed_db.py"],
+                sentiment_score=score,
+            ))
+        session.add_all(social_posts)
+
         session.commit()
-        print(f"Seeded {len(stations)} stations, {len(stations) * 14} observations, 35 forecasts and demo workflow data.")
+        print(f"Seeded {len(stations)} stations, {len(stations) * 14} observations, {len(social_posts)} social posts, 35 forecasts and demo workflow data.")
         print("Demo logins: meteorologist@heatwatch.demo / password123 | admin@heatwatch.demo / admin123 | viewer@heatwatch.demo / viewer123")
     finally:
         session.close()
