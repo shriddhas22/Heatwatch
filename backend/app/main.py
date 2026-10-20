@@ -387,6 +387,37 @@ def analytics_summary(db: Session = Depends(get_db)):
             "latest_forecasts": [serialize(item) for item in latest]}
 
 
+async def station_weather_stream(station: models.Station):
+    station_name = station.name
+    latitude = station.latitude
+    longitude = station.longitude
+    while True:
+        try:
+            weather = await asyncio.to_thread(get_current_weather, latitude, longitude)
+            temperature = float(weather["temperature"])
+            humidity = float(weather["humidity"])
+            payload = {
+                "type": "station",
+                "status": "available",
+                "source": "Open-Meteo",
+                "timestamp": weather["timestamp"],
+                "station": station_name,
+                "temperature": round(temperature, 1),
+                "heat_index": round(calculate_heat_index(temperature, humidity), 1),
+            }
+        except WeatherServiceError as exc:
+            payload = {
+                "type": "station",
+                "status": "unavailable",
+                "source": "Open-Meteo",
+                "timestamp": datetime.utcnow().isoformat(),
+                "station": station_name,
+                "message": str(exc),
+            }
+        yield f"event: reading\ndata: {json.dumps(payload)}\n\n"
+        await asyncio.sleep(60)
+
+
 async def event_stream(kind: str, db: Session):
     station = db.query(models.Station).first()
     while True:
@@ -397,8 +428,20 @@ async def event_stream(kind: str, db: Session):
 
 
 @app.get("/stream/stations")
-async def station_stream(db: Session = Depends(get_db)):
-    return StreamingResponse(event_stream("station", db), media_type="text/event-stream")
+async def station_stream(station_id: Optional[int] = Query(None, ge=1), db: Session = Depends(get_db)):
+    station_query = db.query(models.Station)
+    if station_id is not None:
+        station_query = station_query.filter(models.Station.id == station_id)
+    station = station_query.first()
+    if station is None and station_id is not None:
+        raise HTTPException(status_code=404, detail="Station not found")
+    if station is None:
+        raise HTTPException(status_code=503, detail="No weather stations are configured")
+    return StreamingResponse(
+        station_weather_stream(station),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/stream/social")

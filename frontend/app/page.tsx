@@ -13,6 +13,7 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Cloud,
   CloudRain,
@@ -155,8 +156,10 @@ type LiveStreamReading = {
   type: string;
   timestamp: string;
   station: string;
-  temperature: number;
-  heat_index: number;
+  temperature: number | null;
+  heat_index: number | null;
+  status?: 'loading' | 'available' | 'unavailable';
+  source?: string;
 };
 
 type AssistantAnswer = {
@@ -183,14 +186,17 @@ export default function OperationsDashboard() {
   // Navigation tab state
   const [activeTab, setActiveTab] = useState<'command' | 'maps' | 'anomaly' | 'stations' | 'advisory' | 'social' | 'assistant'>('command');
   const [mapMode, setMapMode] = useState<'stations' | 'districts'>('districts');
+  const [selectedStationId, setSelectedStationId] = useState<number | null>(null);
+  const [stationPickerOpen, setStationPickerOpen] = useState(false);
 
   // Live SSE stream state
   const [liveStream, setLiveStream] = useState<LiveStreamReading>({
     type: 'station',
     timestamp: new Date().toISOString(),
-    station: 'Pune AWS-04',
-    temperature: 34.8,
-    heat_index: 38.2,
+    station: 'Connecting...',
+    temperature: null,
+    heat_index: null,
+    status: 'loading',
   });
 
   // Data states
@@ -240,36 +246,34 @@ export default function OperationsDashboard() {
 
   // 1. Establish SSE Live Telemetry Stream
   useEffect(() => {
-    let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource(`${API}/stream/stations`);
-      eventSource.addEventListener('reading', (event) => {
-        try {
-          const data = JSON.parse(event.data) as LiveStreamReading;
-          setLiveStream(data);
-        } catch {}
-      });
-      eventSource.onerror = () => {
-        eventSource?.close();
-      };
-    } catch {
-      // Fallback timer if SSE cannot connect
-    }
-
-    const fallbackInterval = setInterval(() => {
-      setLiveStream((prev) => ({
-        ...prev,
-        timestamp: new Date().toISOString(),
-        temperature: Number((33.5 + Math.random() * 4).toFixed(1)),
-        heat_index: Number((37.0 + Math.random() * 5).toFixed(1)),
+    const stationParam = selectedStationId === null ? '' : `?station_id=${selectedStationId}`;
+    const eventSource = new EventSource(`${API}/stream/stations${stationParam}`);
+    eventSource.addEventListener('reading', (event) => {
+      try {
+        const data = JSON.parse(event.data) as LiveStreamReading;
+        setLiveStream(data);
+      } catch {
+        setLiveStream((current) => ({
+          ...current,
+          status: 'unavailable',
+          temperature: null,
+          heat_index: null,
+        }));
+      }
+    });
+    eventSource.onerror = () => {
+      setLiveStream((current) => ({
+        ...current,
+        status: 'unavailable',
+        temperature: null,
+        heat_index: null,
       }));
-    }, 6000);
+    };
 
     return () => {
       eventSource?.close();
-      clearInterval(fallbackInterval);
     };
-  }, []);
+  }, [selectedStationId]);
 
   // 2. Load initial core collections
   useEffect(() => {
@@ -368,7 +372,7 @@ export default function OperationsDashboard() {
     setAssistantError('');
     setAnswer(null);
     try {
-      const response = await fetch(`${API}/api/drought/assistant/query`, {
+      const response = await fetch(`${API}/api/drought/assistant`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -483,11 +487,55 @@ export default function OperationsDashboard() {
           </a>
 
           {/* Live SSE Telemetry Beacon */}
-          <div className="hw-live-ticker">
-            <span className="hw-pulse-dot" />
-            <span>
-              LIVE STREAM: <strong>{liveStream.station}</strong> · {liveStream.temperature}°C (HI {liveStream.heat_index}°C)
-            </span>
+          <div className="hw-live-picker">
+            <button
+              type="button"
+              className="hw-live-ticker"
+              aria-label={`Choose live station. Current station: ${liveStream.station}`}
+              aria-haspopup="menu"
+              aria-expanded={stationPickerOpen}
+              title={`Open-Meteo current weather model estimate${liveStream.timestamp ? `; updated ${liveStream.timestamp}` : ''}`}
+              onClick={() => setStationPickerOpen((open) => !open)}
+            >
+              <span className="hw-pulse-dot" />
+              <span>
+                LIVE WEATHER: <strong>{liveStream.station}</strong> · {liveStream.status === 'available' && liveStream.temperature !== null
+                  ? `${liveStream.temperature.toFixed(1)}°C (HI ${liveStream.heat_index?.toFixed(1) ?? '—'}°C)`
+                  : liveStream.status === 'loading' ? 'Connecting...' : 'Unavailable'}
+                <small className="hw-live-source">Open-Meteo model</small>
+              </span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+            {stationPickerOpen && (
+              <div className="hw-live-menu" role="menu" aria-label="Select live station">
+                <div className="hw-live-menu-heading">Choose a station</div>
+                {stations.length ? stations.map((station) => (
+                  <button
+                    type="button"
+                    key={station.id}
+                    role="menuitemradio"
+                    aria-checked={selectedStationId === station.id}
+                    className={`hw-live-menu-item ${selectedStationId === station.id ? 'selected' : ''}`}
+                    onClick={() => {
+                      setSelectedStationId(station.id);
+                      setLiveStream((current) => ({
+                        ...current,
+                        station: station.name,
+                        status: 'loading',
+                        temperature: null,
+                        heat_index: null,
+                      }));
+                      setStationPickerOpen(false);
+                    }}
+                  >
+                    <span>{station.name}<small>{station.region}</small></span>
+                    {selectedStationId === station.id && <Check size={14} aria-hidden="true" />}
+                  </button>
+                )) : (
+                  <div className="hw-live-menu-empty">Loading stations...</div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="hw-header-actions">

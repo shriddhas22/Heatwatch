@@ -37,7 +37,7 @@ Multi-threaded with a 5-minute thread-safe in-memory TTL cache to prevent upstre
 
 | Method | Endpoint | Event Name | Payload Format |
 |---|---|---|---|
-| `GET` | `/stream/stations` | `reading` | JSON: `{ timestamp, station, temperature, humidity, heat_index, air_quality_index }` |
+| `GET` | `/stream/stations?station_id={id}` | `reading` | Optional `station_id` selects a station from `GET /stations`; JSON includes `{ type, status, source, timestamp, station, temperature, heat_index }`. Readings use Open-Meteo current weather-model data for that station's coordinates and are refreshed every 60 seconds. If the provider is unavailable, `status` is `unavailable` and no temperature is returned. Without an ID, the first station is used. |
 | `GET` | `/stream/social` | `social_pulse` | JSON: `{ timestamp, query, post_count, sentiment_breakdown }` |
 
 ---

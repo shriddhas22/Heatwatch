@@ -71,6 +71,10 @@
 }
 
 /* Live Telemetry Ticker */
+.hw-live-picker {
+  position: relative;
+}
+
 .hw-live-ticker {
   display: flex;
   align-items: center;
@@ -82,6 +86,91 @@
   font-size: 12px;
   font-family: 'DM Mono', monospace;
   color: #cbd5e1;
+  cursor: pointer;
+}
+
+.hw-live-ticker > span:nth-child(2) {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.hw-live-source {
+  color: #94a3b8;
+  font: 9px 'DM Mono', monospace;
+}
+
+.hw-live-ticker:hover,
+.hw-live-ticker:focus-visible {
+  border-color: #0d9488;
+  outline: none;
+}
+
+.hw-live-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 70;
+  width: min(300px, calc(100vw - 32px));
+  max-height: 360px;
+  overflow-y: auto;
+  transform: translateX(-50%);
+  padding: 6px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  box-shadow: 0 16px 36px rgba(2, 6, 23, 0.35);
+}
+
+.hw-live-menu-heading {
+  padding: 8px 10px;
+  color: #94a3b8;
+  font: 600 10px 'DM Mono', monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hw-live-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hw-live-menu-item:hover,
+.hw-live-menu-item:focus-visible,
+.hw-live-menu-item.selected {
+  background: #1e293b;
+  outline: none;
+}
+
+.hw-live-menu-item.selected {
+  color: #5eead4;
+}
+
+.hw-live-menu-item span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hw-live-menu-item small,
+.hw-live-menu-empty {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.hw-live-menu-empty {
+  padding: 10px;
 }
 
 .hw-pulse-dot {

@@ -42,7 +42,7 @@ Designed with zero external cloud lock-in, the system runs 100% locally with per
 ```
 
 ### Key Modules:
-1. **Executive Command Center**: Live telemetry ticker (Server-Sent Events), instant KPI triage cards (extreme heat alerts, critical station count, social sentiment index), and quick-action triggers.
+1. **Executive Command Center**: Click the live weather ticker to choose a station and view the latest Open-Meteo model temperature for its coordinates over Server-Sent Events; the ticker reports unavailable data rather than inventing readings when the weather service cannot be reached. Includes instant KPI triage cards (extreme heat alerts, critical station count, social sentiment index) and quick-action triggers.
 2. **Geospatial District Heat Map**: Interactive Leaflet vector choropleth mapping all 36 Maharashtra districts using representative coordinates. Includes a 5-minute thread-safe in-memory TTL cache to prevent upstream rate limits.
 3. **Automatic Weather Station (AWS) Network**: Full matrix of 30 synthetic AWS stations with 420 observations, live search, and status filtering (Active / Maintenance / Inactive).
 4. **Unsupervised Rainfall Anomaly Lab**:

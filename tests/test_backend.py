@@ -1,13 +1,54 @@
+import asyncio
+import json
 import os
 import sys
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
-from app.main import app
+from app.main import app, station_weather_stream
+from app.services.weather_service import WeatherServiceError
 
 
 client = TestClient(app)
+
+
+def test_station_stream_uses_weather_provider_reading(monkeypatch):
+    def current_weather(latitude, longitude):
+        assert (latitude, longitude) == (18.5, 73.8)
+        return {"timestamp": "2026-10-20T14:00", "temperature": 31.26, "humidity": 60}
+
+    monkeypatch.setattr("app.main.get_current_weather", current_weather)
+
+    async def read_event():
+        stream = station_weather_stream(SimpleNamespace(name="Pune", latitude=18.5, longitude=73.8))
+        event = await stream.__anext__()
+        await stream.aclose()
+        return json.loads(event.split("data: ", 1)[1])
+
+    payload = asyncio.run(read_event())
+    assert payload["source"] == "Open-Meteo"
+    assert payload["status"] == "available"
+    assert payload["temperature"] == 31.3
+    assert payload["timestamp"] == "2026-10-20T14:00"
+
+
+def test_station_stream_does_not_invent_reading_when_weather_unavailable(monkeypatch):
+    def unavailable_weather(latitude, longitude):
+        raise WeatherServiceError("Unable to reach Open-Meteo.")
+
+    monkeypatch.setattr("app.main.get_current_weather", unavailable_weather)
+
+    async def read_event():
+        stream = station_weather_stream(SimpleNamespace(name="Pune", latitude=18.5, longitude=73.8))
+        event = await stream.__anext__()
+        await stream.aclose()
+        return json.loads(event.split("data: ", 1)[1])
+
+    payload = asyncio.run(read_event())
+    assert payload["status"] == "unavailable"
+    assert "temperature" not in payload
 
 
 def test_health_and_seeded_summary():
