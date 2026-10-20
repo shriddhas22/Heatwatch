@@ -114,9 +114,18 @@ export default function DistrictsPage() {
         <section className="drought-panel district-detail">
           {selected ? (
             <>
-              <div className="drought-panel-title">
-                <MapPin size={18} color="#0d9488" />
-                <h2>{selected.region_id} District Analysis</h2>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+                <div className="drought-panel-title" style={{ margin: 0 }}>
+                  <MapPin size={18} color="#0d9488" />
+                  <h2 style={{ margin: 0 }}>{selected.region_id} District Analysis</h2>
+                </div>
+                <a
+                  href="/?tab=assistant"
+                  className="hw-btn hw-btn-primary"
+                  style={{ textDecoration: 'none', padding: '6px 14px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  ⚡ Run AI Prediction Suite (Groq)
+                </a>
               </div>
               <div className="detail-stats">
                 <span>
@@ -179,13 +188,16 @@ function PageShell({ active, children }: { active: string; children: React.React
               <Flame size={22} />
             </div>
             <div className="hw-brand-title">
-              <strong>HEATWATCH INDIA</strong>
-              <small>DISTRICT METEOROLOGY LAB</small>
+              <strong>RAINFALL ANOMALY DETECTION</strong>
+              <small>AND PATTERN ANALYSIS · DISTRICT METEOROLOGY</small>
             </div>
           </a>
           <nav className="hw-nav-inner" style={{ padding: 0 }}>
             <a className={`hw-tab-btn ${active === 'Overview' ? 'active' : ''}`} href="/">
               Dashboard
+            </a>
+            <a className="hw-tab-btn" href="/?tab=assistant">
+              AI Copilot (Groq)
             </a>
             <a className={`hw-tab-btn ${active === 'Districts' ? 'active' : ''}`} href="/districts">
               Districts (36)
@@ -203,7 +215,7 @@ function PageShell({ active, children }: { active: string; children: React.React
         {children}
       </div>
       <footer style={{ background: '#0f172a', borderTop: '1px solid #1e293b', color: '#94a3b8', padding: '20px', textAlign: 'center', fontSize: '12px', marginTop: 'auto' }}>
-        HeatWatch India · 36 Maharashtra Districts · Verified IMD NWIC Daily Rainfall Import
+        Rainfall Anomaly Detection and Pattern Analysis · 36 Maharashtra Districts · Verified IMD NWIC Daily Rainfall Import
       </footer>
     </main>
   );

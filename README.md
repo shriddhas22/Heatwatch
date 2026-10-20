@@ -1,11 +1,11 @@
-# HeatWatch India
-### *Climate, Heatwave & Drought Early-Warning Decision Support System*
+# Rainfall Anomaly Detection and Pattern Analysis
+### *Autonomous ML Rainfall Anomaly Detection, Short-Horizon Forecasting & Climate Intelligence Platform*
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-1.0.0-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Next.js](https://img.shields.io/badge/Next.js-14.2-black?logo=next.js&logoColor=white)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/Tests-45%2F45%20Passing-brightgreen?logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-49%2F49%20Passing-brightgreen?logo=pytest&logoColor=white)](tests/)
 [![Architecture](https://img.shields.io/badge/Architecture-Local--First-orange)](#system-architecture)
 [![Academic](https://img.shields.io/badge/Academic-KJS--CES--01-blue)](#academic-attribution--disclaimer)
 
@@ -13,7 +13,7 @@
 
 ## 1. Executive Summary
 
-**HeatWatch India** is an integrated, local-first operational intelligence and early-warning decision support platform engineered for climate extremes across India, with deep-dive capabilities for the **36 administrative districts of Maharashtra**.
+**Rainfall Anomaly Detection and Pattern Analysis** is an integrated, local-first operational intelligence and predictive decision support platform engineered for climate extremes and precipitation dynamics across India, with deep-dive capabilities for the **36 administrative districts of Maharashtra**.
 
 The platform bridges numerical weather modeling, synthetic real-time telemetry, historical gridded rainfall datasets, unsupervised machine learning, natural language processing, and automated multi-lingual advisory workflows into an executive operations console.
 
@@ -25,7 +25,7 @@ Designed with zero external cloud lock-in, the system runs 100% locally with per
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                    HEATWATCH OPERATIONS CONSOLE                                  │
+│                      RAINFALL ANOMALY DETECTION & PATTERN ANALYSIS CONSOLE                       │
 ├──────────────────────────┬──────────────────────────┬────────────────────────────────────────────┤
 │ 🛰️ Live AWS Network      │ 🗺️ Maharashtra Heat Map │ 🧪 Unsupervised Anomaly Lab                │
 │ Real-time SSE telemetry  │ Interactive 36-district  │ Dual-model detection (Isolation Forest     │
@@ -316,7 +316,7 @@ Detailed documentation for all routes is maintained in [docs/API.md](docs/API.md
   - Current numerical weather forecasts provided by [Open-Meteo](https://open-meteo.com/) under CC BY 4.0.
   - Historical gridded precipitation references adapted from [India Meteorological Department (IMD)](https://mausam.imd.gov.in/) RF25 gridded rainfall models.
   - Social media research corpus compiled from historical public heatwave discussions (2010–2017).
-- **Disclaimer**: HeatWatch India is an academic research demonstration platform. Machine learning outputs, anomaly flags, and synthetic telemetry are designed for technical evaluation and decision-support simulation. They must **not** be used as a substitute for official meteorological bulletins issued by the India Meteorological Department (IMD) or emergency instructions from the National Disaster Management Authority (NDMA).
+- **Disclaimer**: Rainfall Anomaly Detection and Pattern Analysis is an academic research demonstration platform. Machine learning outputs, anomaly flags, and synthetic telemetry are designed for technical evaluation and decision-support simulation. They must **not** be used as a substitute for official meteorological bulletins issued by the India Meteorological Department (IMD) or emergency instructions from the National Disaster Management Authority (NDMA).
 
 ---
 

@@ -1,7 +1,7 @@
 {
-  "name": "heatwatch-frontend",
+  "name": "rainfall-anomaly-detection-and-pattern-analysis",
   "version": "1.0.0",
-  "description": "HeatWatch India - Heatwave Intelligence Platform",
+  "description": "Rainfall Anomaly Detection and Pattern Analysis Platform",
   "private": true,
   "scripts": {
     "dev": "next dev",

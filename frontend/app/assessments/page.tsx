@@ -150,13 +150,16 @@ function PageShell({ active, children }: { active: string; children: React.React
               <Flame size={22} />
             </div>
             <div className="hw-brand-title">
-              <strong>HEATWATCH INDIA</strong>
-              <small>DISTRICT RISK LAB</small>
+              <strong>RAINFALL ANOMALY DETECTION</strong>
+              <small>AND PATTERN ANALYSIS · RISK ASSESSMENT LAB</small>
             </div>
           </a>
           <nav className="hw-nav-inner" style={{ padding: 0 }}>
             <a className={`hw-tab-btn ${active === 'Overview' ? 'active' : ''}`} href="/">
               Dashboard
+            </a>
+            <a className="hw-tab-btn" href="/?tab=assistant">
+              AI Copilot (Groq)
             </a>
             <a className={`hw-tab-btn ${active === 'Districts' ? 'active' : ''}`} href="/districts">
               Districts (36)
@@ -174,7 +177,7 @@ function PageShell({ active, children }: { active: string; children: React.React
         {children}
       </div>
       <footer style={{ background: '#0f172a', borderTop: '1px solid #1e293b', color: '#94a3b8', padding: '20px', textAlign: 'center', fontSize: '12px', marginTop: 'auto' }}>
-        HeatWatch India · Drought Intelligence · Transparent Rule Baseline
+        Rainfall Anomaly Detection and Pattern Analysis · Drought Intelligence · Transparent Rule Baseline
       </footer>
     </main>
   );

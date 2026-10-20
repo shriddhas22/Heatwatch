@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -13,9 +13,16 @@ from app.services.drought.risk_assessment import assess
 from app.services.drought.preprocessing import validate_observations
 from app.services.rag.generation import explain
 from app.services.rag.retriever import LocalRetriever
-from app.services.rag.assistant import answer as answer_climate_question, provider_status
+from app.services.rag.assistant import (
+    answer as answer_climate_question,
+    ask_assistant,
+    provider_status,
+    configure_assistant,
+    test_groq_connection,
+)
 from app.services.drought.model_comparison import ModelComparison
 from app.services.drought.rainfall_forecast import RainfallForecast
+from app.services.prediction_service import prediction_service
 
 router = APIRouter(prefix="/api/drought", tags=["Drought Intelligence"])
 PROCESSED_OBSERVATIONS = Path(__file__).resolve().parents[3] / "data" / "drought" / "processed" / "maharashtra_rainfall.csv"
@@ -58,15 +65,52 @@ class ObservationInput(BaseModel):
 
 
 class ExplainInput(BaseModel):
-    assessment: dict[str, Any]
-    question: str = Field(min_length=1, max_length=500)
+    assessment: dict[str, Any] = Field(default_factory=dict)
+    question: str = Field(min_length=1, max_length=1500)
+
+
+class AssistantQueryInput(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    district: Optional[str] = None
+    assessment: Optional[dict[str, Any]] = None
+    groq_api_key: Optional[str] = None
+    model: Optional[str] = None
+
+
+class AssistantConfigInput(BaseModel):
+    groq_api_key: Optional[str] = None
+    model: Optional[str] = None
+
+
+class ComprehensivePredictionInput(BaseModel):
+    district: str = Field(min_length=1)
+    custom_features: Optional[dict[str, float]] = None
+
+
+class SimulationInput(BaseModel):
+    district: str = Field(min_length=1)
+    dry_days_delta: int = Field(default=7, ge=0, le=90)
+    rainfall_delta_pct: float = Field(default=-30.0, ge=-100.0, le=100.0)
+    temp_delta_c: float = Field(default=2.0, ge=-5.0, le=15.0)
 
 
 @router.get("/health")
 def health() -> dict[str, Any]:
     obs = get_current_observations()
     rag_state = "available" if _retriever.documents else "available_empty_index"
-    return {"status": "ok", "application": "Drought Intelligence", "dataset_loaded": bool(obs), "models": {"baseline": "available", "ml_classifier": "not_trained", "autoencoder": "not_trained", "rag": rag_state}}
+    return {
+        "status": "ok",
+        "application": "Drought Intelligence",
+        "dataset_loaded": bool(obs),
+        "models": {
+            "baseline": "available",
+            "ml_classifier": "not_trained",
+            "autoencoder": "trained" if _comparison.available else "not_trained",
+            "isolation_forest": "trained" if _comparison.available else "not_trained",
+            "rainfall_forecaster": "trained" if _forecast.available else "not_trained",
+            "rag": rag_state,
+        },
+    }
 
 
 @router.get("/regions")
@@ -74,6 +118,12 @@ def regions() -> dict[str, Any]:
     obs = get_current_observations()
     region_ids = {item["region_id"] for item in obs}
     return {"regions": sorted(region_ids), "count": len(region_ids)}
+
+
+@router.get("/model-comparison/regions")
+def model_comparison_regions() -> dict[str, Any]:
+    """Compatibility route for frontend dashboard."""
+    return regions()
 
 
 @router.get("/overview")
@@ -84,7 +134,14 @@ def overview() -> dict[str, Any]:
     counts: dict[str, int] = {}
     for item in assessments:
         counts[item["category"]] = counts.get(item["category"], 0) + 1
-    return {"regions": len({item["region_id"] for item in obs}), "observations": len(obs), "assessed": sum(item["category"] != "No assessment" for item in assessments), "category_counts": counts, "latest_observation_date": max(dates).isoformat() if dates else None, "data_status": "loaded" if obs else "no_verified_observations_loaded"}
+    return {
+        "regions": len({item["region_id"] for item in obs}),
+        "observations": len(obs),
+        "assessed": sum(item["category"] != "No assessment" for item in assessments),
+        "category_counts": counts,
+        "latest_observation_date": max(dates).isoformat() if dates else None,
+        "data_status": "loaded" if obs else "no_verified_observations_loaded",
+    }
 
 
 @router.get("/regions/{region_id}")
@@ -103,8 +160,12 @@ def region_history(region_id: str) -> dict[str, Any]:
 
 @router.get("/regions/{region_id}/anomalies")
 def region_anomalies(region_id: str) -> dict[str, Any]:
-    records = region(region_id)["observations"]
-    return {"region_id": region_id, "status": "not_trained", "anomalies": [], "observations_available": len(records)}
+    diag = prediction_service.detect_anomalies(district=region_id)
+    return {
+        "region_id": region_id,
+        "status": "trained" if diag.get("status") == "success" else "not_trained",
+        "anomalies": diag,
+    }
 
 
 @router.post("/assess")
@@ -122,8 +183,26 @@ def explanation(request: ExplainInput) -> dict[str, Any]:
 
 
 @router.post("/assistant")
-def climate_assistant(request: ExplainInput) -> dict[str, Any]:
-    return answer_climate_question(request.question, request.assessment)
+def climate_assistant(request: AssistantQueryInput) -> dict[str, Any]:
+    return ask_assistant(
+        question=request.question,
+        district=request.district or (request.assessment or {}).get("region_id"),
+        assessment_context=request.assessment,
+        api_key_override=request.groq_api_key,
+        model_override=request.model,
+    )
+
+
+@router.post("/assistant/query")
+def climate_assistant_query(request: AssistantQueryInput) -> dict[str, Any]:
+    """Dedicated endpoint matching dashboard client request path."""
+    return climate_assistant(request)
+
+
+@router.post("/assistant/chat")
+def climate_assistant_chat(request: AssistantQueryInput) -> dict[str, Any]:
+    """Agentic chat interaction endpoint with ML grounding and Groq LLM."""
+    return climate_assistant(request)
 
 
 @router.get("/assistant/status")
@@ -131,15 +210,54 @@ def climate_assistant_status() -> dict[str, Any]:
     return provider_status()
 
 
+@router.post("/assistant/config")
+def update_assistant_config(request: AssistantConfigInput) -> dict[str, Any]:
+    return configure_assistant(api_key=request.groq_api_key, model=request.model)
+
+
+@router.post("/assistant/test-connection")
+def test_connection(request: AssistantConfigInput) -> dict[str, Any]:
+    return test_groq_connection(api_key=request.groq_api_key)
+
+
 @router.get("/sources")
 def sources() -> dict[str, Any]:
-    return {"datasets": [{"id": "imd-daily-rainfall", "status": "loaded" if _observations else "not_loaded", "rows_loaded": len(_observations), "regions_loaded": len({item["region_id"] for item in _observations}), "url": "https://nwdp.nwic.gov.in/en/dataset/rainfall-daily-imd"}, {"id": "nasa-usda-soil-moisture", "status": "documented_access_via_gee_not_imported", "url": "https://earth.gsfc.nasa.gov/hydro/data/nasa-usda-global-soil-moisture-data"}, {"id": "modis-vegetation-index", "status": "documented_access_not_imported", "url": "https://modis.gsfc.nasa.gov/data/dataprod/mod13.php"}], "documents_indexed": len(_retriever.documents)}
+    return {
+        "datasets": [
+            {
+                "id": "imd-daily-rainfall",
+                "status": "loaded" if _observations else "not_loaded",
+                "rows_loaded": len(_observations),
+                "regions_loaded": len({item["region_id"] for item in _observations}),
+                "url": "https://nwdp.nwic.gov.in/en/dataset/rainfall-daily-imd",
+            },
+            {
+                "id": "nasa-usda-soil-moisture",
+                "status": "documented_access_via_gee_not_imported",
+                "url": "https://earth.gsfc.nasa.gov/hydro/data/nasa-usda-global-soil-moisture-data",
+            },
+            {
+                "id": "modis-vegetation-index",
+                "status": "documented_access_not_imported",
+                "url": "https://modis.gsfc.nasa.gov/data/dataprod/mod13.php",
+            },
+        ],
+        "documents_indexed": len(_retriever.documents),
+    }
 
 
 @router.get("/model-status")
 def model_status() -> dict[str, Any]:
     comparison_status = "trained" if _comparison.available else "implemented_not_trained"
-    return {"baseline": {"status": "implemented", "method": "transparent-rule-baseline"}, "classifier": {"status": "pending_reference_labels"}, "isolation_forest": {"status": comparison_status}, "autoencoder": {"status": comparison_status}, "rag": {"status": "implemented_empty_index"}}
+    forecaster_status = "trained" if _forecast.available else "implemented_not_trained"
+    return {
+        "baseline": {"status": "implemented", "method": "transparent-rule-baseline"},
+        "classifier": {"status": "pending_reference_labels"},
+        "isolation_forest": {"status": comparison_status},
+        "autoencoder": {"status": comparison_status},
+        "rainfall_forecaster": {"status": forecaster_status},
+        "rag": {"status": "implemented_active_index"},
+    }
 
 
 @router.get("/model-comparison/overview")
@@ -171,3 +289,26 @@ def model_comparison_observations(
 @router.get("/forecast")
 def rainfall_forecast(region_id: str | None = None) -> dict[str, Any]:
     return _forecast.predict(region_id)
+
+
+@router.get("/predictions/districts")
+def prediction_districts() -> dict[str, Any]:
+    """Get list of all 36 Maharashtra districts available for prediction."""
+    return {"districts": prediction_service.get_districts()}
+
+
+@router.post("/predictions/comprehensive")
+def comprehensive_prediction(request: ComprehensivePredictionInput) -> dict[str, Any]:
+    """Run full ML suite on a district: next-day rainfall, dual anomaly detection, drought risk, and live weather."""
+    return prediction_service.comprehensive_district_intelligence(request.district)
+
+
+@router.post("/predictions/simulate")
+def simulate_climate_shock(request: SimulationInput) -> dict[str, Any]:
+    """Run 'what-if' environmental shock simulation on a district's features."""
+    return prediction_service.simulate_climate_shock(
+        district=request.district,
+        dry_days_delta=request.dry_days_delta,
+        rainfall_delta_pct=request.rainfall_delta_pct,
+        temp_delta_c=request.temp_delta_c,
+    )

@@ -29,7 +29,7 @@ from app.api.drought import router as drought_router
 # Initialize FastAPI app
 app = FastAPI(
     title=settings.app_name,
-    description="Heatwave Intelligence, Early Warning and Social Media Analytics Platform",
+    description="Rainfall Anomaly Detection and Pattern Analysis Platform",
     version="1.0.0",
 )
 
@@ -98,7 +98,7 @@ async def health_check():
 async def root():
     """Root endpoint."""
     return {
-        "message": "HeatWatch India API",
+        "message": "Rainfall Anomaly Detection and Pattern Analysis API",
         "docs": "/docs",
         "openapi": "/openapi.json",
     }
@@ -345,7 +345,7 @@ def generate_advisory(request: AdvisoryGenerateRequest, token: Optional[str] = D
     actions = "Drink water regularly; avoid peak afternoon heat; check on older adults and children."
     if request.target_stakeholder == "Farmers":
         actions = "Irrigate before sunrise or after sunset; protect livestock; monitor crop stress."
-    prefix = {"hi": "गर्मी की चेतावनी", "mr": "उष्णतेचा इशारा"}.get(request.language, "HeatWatch advisory")
+    prefix = {"hi": "वर्षा विसंगती इशारा", "mr": "पाऊस विसंगती इशारा"}.get(request.language, "Rainfall anomaly advisory")
     full_text = f"{prefix}: {request.region} is under a {request.severity.lower()} heat alert. Maximum temperature may reach {high_temp} C. {actions}"
     advisory = models.Advisory(region=request.region, target_stakeholder=request.target_stakeholder, language=request.language,
         severity=request.severity, date_from=datetime.utcnow(), date_to=datetime.utcnow() + timedelta(days=1),

@@ -5,8 +5,8 @@ import './drought-pages.css';
 import './dashboard.css';
 
 export const metadata: Metadata = {
-  title: 'HeatWatch India | Climate & Heatwave Intelligence Command Center',
-  description: 'Autonomous heatwave early-warning, AI anomaly detection, and climate intelligence operations platform.',
+  title: 'Rainfall Anomaly Detection and Pattern Analysis | AI Prediction & Intelligence Platform',
+  description: 'Autonomous rainfall anomaly detection, pattern analysis, short-horizon ML forecasting, and climate intelligence operations platform.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

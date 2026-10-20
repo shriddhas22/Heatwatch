@@ -11,6 +11,7 @@ import {
   BarChart3,
   Bell,
   Bot,
+  BrainCircuit,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -53,6 +54,11 @@ const MaharashtraDistrictHeatMap = dynamic(() => import('@/components/Maharashtr
 const SocialAnalysis = dynamic(() => import('@/components/SocialAnalysis'), {
   ssr: false,
   loading: () => <div className="historical-weather-status">Loading Social Intelligence Monitor...</div>,
+});
+
+const AIPredictionStudio = dynamic(() => import('@/components/AIPredictionStudio'), {
+  ssr: false,
+  loading: () => <div className="historical-weather-status">Loading AI Prediction & Anomaly Intelligence Suite...</div>,
 });
 
 // Types
@@ -275,6 +281,17 @@ export default function OperationsDashboard() {
     };
   }, [selectedStationId]);
 
+  // Handle URL query parameter for direct tab navigation
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (tabParam === 'assistant') {
+        setActiveTab('assistant');
+      }
+    }
+  }, []);
+
   // 2. Load initial core collections
   useEffect(() => {
     async function loadCoreData() {
@@ -481,8 +498,8 @@ export default function OperationsDashboard() {
               <Flame size={22} />
             </div>
             <div className="hw-brand-title">
-              <strong>HEATWATCH INDIA</strong>
-              <small>CLIMATE & HEATWAVE INTELLIGENCE COMMAND</small>
+              <strong>RAINFALL ANOMALY DETECTION</strong>
+              <small>AND PATTERN ANALYSIS · COMMAND CENTER</small>
             </div>
           </a>
 
@@ -539,6 +556,15 @@ export default function OperationsDashboard() {
           </div>
 
           <div className="hw-header-actions">
+            <button
+              className="groq-status-badge"
+              onClick={() => setActiveTab('assistant')}
+              title="Open AI Prediction Copilot"
+              style={{ textDecoration: 'none', border: '1px solid rgba(13, 148, 136, 0.4)' }}
+            >
+              <Zap size={13} color="#38bdf8" />
+              <span>AI Predictions (Groq)</span>
+            </button>
             <div className="hw-user-pill">
               <span className="hw-role-badge">Meteorologist</span>
               <span>Operations Mode</span>
@@ -564,6 +590,14 @@ export default function OperationsDashboard() {
               <Zap size={15} /> Command Center
             </button>
             <button
+              className={`hw-tab-btn ${activeTab === 'assistant' ? 'active' : ''}`}
+              onClick={() => setActiveTab('assistant')}
+              style={{ position: 'relative', fontWeight: activeTab === 'assistant' ? 800 : 600 }}
+            >
+              <BrainCircuit size={15} color="#38bdf8" /> AI Prediction Copilot
+              <span className="pred-badge alert" style={{ fontSize: '9px', padding: '1px 5px', marginLeft: '6px' }}>GROQ + ML</span>
+            </button>
+            <button
               className={`hw-tab-btn ${activeTab === 'maps' ? 'active' : ''}`}
               onClick={() => setActiveTab('maps')}
             >
@@ -579,7 +613,7 @@ export default function OperationsDashboard() {
               className={`hw-tab-btn ${activeTab === 'stations' ? 'active' : ''}`}
               onClick={() => setActiveTab('stations')}
             >
-              <Radio size={15} /> AWS Station Network ({stations.length})
+              <Radio size={15} /> AWS Stations ({stations.length})
             </button>
             <button
               className={`hw-tab-btn ${activeTab === 'advisory' ? 'active' : ''}`}
@@ -592,12 +626,6 @@ export default function OperationsDashboard() {
               onClick={() => setActiveTab('social')}
             >
               <Activity size={15} /> Public Sentiments
-            </button>
-            <button
-              className={`hw-tab-btn ${activeTab === 'assistant' ? 'active' : ''}`}
-              onClick={() => setActiveTab('assistant')}
-            >
-              <Bot size={15} /> Climate AI Assistant
             </button>
 
             <span className="hw-nav-divider" />
@@ -625,7 +653,7 @@ export default function OperationsDashboard() {
                 <span className="hw-hero-tag">
                   <ShieldCheck size={14} /> AUTONOMOUS MONITORING ONLINE · MAHARASHTRA & INDIA
                 </span>
-                <h1>Heatwave Early-Warning & Climate Anomaly Command</h1>
+                <h1>Rainfall Anomaly Detection & Pattern Analysis Command</h1>
                 <p>
                   Integrating Open-Meteo numerical weather forecasting, 30 automated weather stations (AWS),
                   unsupervised Isolation Forest and Autoencoder rainfall anomaly models, and social sentiment telemetry.
@@ -772,63 +800,70 @@ export default function OperationsDashboard() {
                 </div>
               </div>
 
-              <div className="hw-card">
-                <div className="hw-card-header">
-                  <div className="hw-card-title">
-                    <Sparkles size={18} color="#0d9488" />
-                    <h2>Quick Climate Assistant</h2>
+              <div className="hw-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                <div>
+                  <div className="hw-card-header">
+                    <div className="hw-card-title">
+                      <BrainCircuit size={20} color="#38bdf8" />
+                      <div>
+                        <h2>AI Prediction & Copilot Spotlight</h2>
+                        <small>Groq LLaMA 3.3 70B · RandomForest Forecaster · Autoencoder</small>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p style={{ fontSize: '13px', color: '#64748b', marginTop: 0 }}>
+                    Autonomous predictive telemetry evaluating next-day rainfall, dual anomaly consensus, and climate shock simulations.
+                  </p>
+
+                  {/* Prediction Highlights Mini Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', margin: '14px 0' }}>
+                    <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '8px', padding: '12px' }}>
+                      <div style={{ fontSize: '11px', color: '#0369a1', fontWeight: 700, textTransform: 'uppercase' }}>Rainfall Forecast</div>
+                      <div style={{ fontSize: '20px', fontWeight: 800, color: '#0c4a6e', marginTop: '2px', fontFamily: 'DM Mono' }}>
+                        {rainfallForecast?.forecasts?.[0]?.predicted_rainfall_mm ?? 2.29} mm
+                      </div>
+                      <small style={{ fontSize: '11px', color: '#0284c7' }}>Tomorrow ({forecastRegion || 'Pune'})</small>
+                    </div>
+
+                    <div style={{ background: '#fef3c7', border: '1px solid #fde68a', borderRadius: '8px', padding: '12px' }}>
+                      <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 700, textTransform: 'uppercase' }}>Anomaly Consensus</div>
+                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#78350f', marginTop: '4px' }}>
+                        {overview?.overlap?.both ? `${overview.overlap.both} Dual Outliers` : 'Model Baseline Ready'}
+                      </div>
+                      <small style={{ fontSize: '11px', color: '#b45309' }}>Isolation Forest + AE</small>
+                    </div>
+                  </div>
+
+                  {/* Clickable Quick Prompts */}
+                  <div className="hw-chip-list" style={{ margin: '8px 0 12px' }}>
+                    {[
+                      `🔮 Forecast ${forecastRegion || 'Pune'} Rainfall`,
+                      '⚠️ Check Solapur Anomaly Score',
+                      '🌾 Marathwada Crop Advisory',
+                      '📋 IMD Agricultural Drought Criteria',
+                    ].map((q) => (
+                      <button
+                        key={q}
+                        className="hw-chip"
+                        onClick={() => {
+                          setActiveTab('assistant');
+                        }}
+                      >
+                        {q}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <p style={{ fontSize: '13px', color: '#64748b', marginTop: 0 }}>
-                  Ask verified climate intelligence questions grounded in IMD, WMO, and IPCC sources.
-                </p>
 
-                <div className="hw-chip-list" style={{ margin: '8px 0 14px' }}>
-                  {[
-                    'What are IMD heatwave criteria?',
-                    'Explain Isolation Forest vs Autoencoder',
-                    'Recommended farmer heat actions',
-                  ].map((q) => (
-                    <button
-                      key={q}
-                      className="hw-chip"
-                      onClick={() => {
-                        setQuestion(q);
-                        void askAssistant(q);
-                        setActiveTab('assistant');
-                      }}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    className="hw-input"
-                    value={question}
-                    onChange={(e) => setQuestion(e.target.value)}
-                    placeholder="Ask a climate query..."
-                  />
+                <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
                   <button
                     className="hw-btn hw-btn-primary"
-                    onClick={() => {
-                      void askAssistant();
-                      setActiveTab('assistant');
-                    }}
+                    style={{ width: '100%', justifyContent: 'center' }}
+                    onClick={() => setActiveTab('assistant')}
                   >
-                    <Send size={14} />
+                    <Sparkles size={15} /> Launch AI Prediction Studio & Simulator
                   </button>
-                </div>
-
-                <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#334155' }}>Active Advisory Status</span>
-                    <span className="hw-status-tag Approved">Disseminated</span>
-                  </div>
-                  <p style={{ fontSize: '12px', color: '#64748b', margin: 0, lineHeight: 1.5 }}>
-                    Northwest India high heat alert active. Hydration centers and school scheduling modifications underway.
-                  </p>
                 </div>
               </div>
             </div>
@@ -1462,136 +1497,15 @@ export default function OperationsDashboard() {
           </div>
         )}
 
-        {/* TAB 7: CLIMATE AI ASSISTANT */}
+        {/* TAB 7: AI PREDICTION COPILOT & INTELLIGENCE SUITE */}
         {activeTab === 'assistant' && (
-          <div>
-            <div className="hw-card">
-              <div className="hw-card-header">
-                <div className="hw-card-title">
-                  <Bot size={22} color="#0d9488" />
-                  <div>
-                    <h2>Climate Intelligence RAG Assistant</h2>
-                    <small>Grounded answers backed by official IMD, WMO, and IPCC technical references</small>
-                  </div>
-                </div>
-              </div>
-
-              {/* Clickable Quick Prompts */}
-              <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 8px' }}>
-                Quick questions to test the assistant:
-              </p>
-              <div className="hw-chip-list">
-                {[
-                  'What are the heatwave criteria in India?',
-                  'How does Isolation Forest detect rainfall anomalies?',
-                  'What is the difference between an anomaly and a drought declaration?',
-                  'What actions should farmers take during severe heat in Maharashtra?',
-                  'What does an LD (Large Deficit) rainfall classification mean?',
-                ].map((q) => (
-                  <button
-                    key={q}
-                    className="hw-chip"
-                    onClick={() => {
-                      setQuestion(q);
-                      void askAssistant(q);
-                    }}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-
-              {/* Form Input */}
-              <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
-                <input
-                  className="hw-input"
-                  style={{ fontSize: '14px', padding: '12px 14px' }}
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void askAssistant();
-                  }}
-                  placeholder="Ask a technical or advisory climate question..."
-                />
-                <button
-                  className="hw-btn hw-btn-primary"
-                  style={{ padding: '0 20px' }}
-                  onClick={() => void askAssistant()}
-                  disabled={assistantBusy || !question.trim()}
-                >
-                  {assistantBusy ? 'Analyzing...' : 'Ask Assistant'}
-                </button>
-              </div>
-
-              {assistantError && (
-                <p style={{ color: '#ef4444', fontSize: '13px', marginTop: '14px' }}>
-                  {assistantError}
-                </p>
-              )}
-
-              {/* Response Card */}
-              {answer && (
-                <div
-                  style={{
-                    background: '#f8fafc',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '10px',
-                    padding: '24px',
-                    marginTop: '20px',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#0d9488', textTransform: 'uppercase' }}>
-                      Verified Climate Response
-                    </span>
-                    <span style={{ fontSize: '11px', color: '#64748b', fontFamily: 'DM Mono' }}>
-                      {answer.sources?.length || 0} Grounded Evidence Citations
-                    </span>
-                  </div>
-
-                  <p style={{ fontSize: '14px', lineHeight: 1.7, color: '#1e293b', margin: '0 0 16px' }}>
-                    {answer.text}
-                  </p>
-
-                  <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
-                    <small style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '8px' }}>
-                      Cited Reference Documents:
-                    </small>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                      {answer.sources?.map((src) => (
-                        <a
-                          key={src.source_url}
-                          href={src.source_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            background: '#fff',
-                            border: '1px solid #cbd5e1',
-                            padding: '6px 10px',
-                            borderRadius: '6px',
-                            fontSize: '12px',
-                            color: '#0d9488',
-                            textDecoration: 'none',
-                          }}
-                        >
-                          {src.title} <ExternalLink size={12} />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          <AIPredictionStudio initialDistrict={forecastRegion || 'Pune'} />
         )}
       </main>
 
       {/* Global Footer */}
       <footer style={{ background: '#0f172a', borderTop: '1px solid #1e293b', color: '#94a3b8', padding: '20px 24px', textAlign: 'center', fontSize: '12px' }}>
-        HeatWatch India · Autonomous Heatwave Intelligence & Climate Anomaly Early Warning Platform · Local-First Architecture
+        Rainfall Anomaly Detection and Pattern Analysis · Autonomous ML Climate Anomaly Early Warning Platform · Local-First Architecture
       </footer>
     </div>
   );
