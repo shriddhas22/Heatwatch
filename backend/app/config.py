@@ -11,9 +11,13 @@ class Settings(BaseSettings):
     secret_key: str = "your-secret-key-change-in-production"
     jwt_algorithm: str = "HS256"
     jwt_expiration_hours: int = 24
-    
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    advisory_max_observation_age_days: int = 3
+
     class Config:
         env_file = ".env"
+        extra = "ignore"
 
 
 settings = Settings()

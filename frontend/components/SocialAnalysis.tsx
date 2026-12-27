@@ -11,6 +11,7 @@ type ActivityByMonth = { month: string; count: number };
 type ActivityByYear = { year: number; count: number };
 type Overview = {
   dataset: {
+    id?: string;
     name: string;
     source_revision: string;
     source_path: string;
@@ -126,24 +127,36 @@ export default function SocialAnalysis() {
     );
   }
 
+  const isSyntheticDemo = overview.dataset.id === 'synthetic-social-demo';
   const sentiments = sentimentOptions.map(({ key, label, color }) => ({
     key, label, color, count: overview.sentiment_counts[key] ?? 0,
   }));
 
   return (
     <>
-      <SocialHeading />
+      <SocialHeading isSyntheticDemo={isSyntheticDemo} />
       <section className="demo-disclosure" role="note">
-        Local, keyword-collected archive only — not live monitoring or a representative survey. The archive provides no tweet IDs, author location, or geographic coordinates, so no Maharashtra location is inferred. Its source, collection method, timezone, and reuse license were not included. Tweet text and source keys are therefore excluded from API responses and the dashboard.
+        {isSyntheticDemo
+          ? 'Locally seeded synthetic demonstration posts only — not live monitoring and not the historical 2010–2017 Twitter archive.'
+          : 'Local, keyword-collected archive only — not live monitoring or a representative survey. The archive provides no tweet IDs, author location, or geographic coordinates, so no Maharashtra location is inferred. Its source, collection method, timezone, and reuse license were not included. Tweet text and source keys are therefore excluded from API responses and the dashboard.'}
       </section>
 
       <div className="social-grid">
-        <Kpi label="Deduplicated records" value={overview.total.toLocaleString()} detail="List workbooks only; composite timestamp + text key" tone="blue" />
+        <Kpi
+          label={isSyntheticDemo ? 'Seeded demo records' : 'Deduplicated records'}
+          value={overview.total.toLocaleString()}
+          detail={isSyntheticDemo ? 'Local demonstration seed (seed_db.py)' : 'List workbooks only; composite timestamp + text key'}
+          tone="blue"
+        />
         <section className="panel topics">
           <PanelTitle title="Dataset coverage" icon={<Activity size={16} />} />
           <p>{overview.dataset.description}</p>
           <p><strong>Source date range:</strong> {overview.date_range.start ?? 'Unavailable'} to {overview.date_range.end ?? 'Unavailable'}</p>
-          <small>Workbook timestamps have no documented timezone; chart dates use the stored values without timezone conversion.</small>
+          <small>
+            {isSyntheticDemo
+              ? 'Synthetic demonstration timestamps stored locally in heatwatch.db.'
+              : 'Workbook timestamps have no documented timezone; chart dates use the stored values without timezone conversion.'}
+          </small>
         </section>
       </div>
 
@@ -183,24 +196,34 @@ export default function SocialAnalysis() {
       <section className="panel social-attribution">
         <PanelTitle title="Source, method, and limitations" icon={<Activity size={16} />} />
         <p><strong>Local source:</strong> <code>{overview.dataset.source_path}</code> — {overview.dataset.source_revision}.</p>
-        <p><strong>Searches represented:</strong> “heat wave india” and “heatwave india”; monthly files under <code>List</code> only. The separate <code>Count</code> workbooks were not treated as tweets or imported.</p>
-        <p><strong>Processing:</strong> 141,606 source rows inspected; missing text excluded; duplicate rows collapsed using normalized timestamp plus case-folded text. No tweet identifier exists, so this key is an approximation and may collapse distinct identical posts. No source timestamps were timezone-converted.</p>
-        <p><strong>Sentiment:</strong> application-calculated VADER scores, not dataset annotations. VADER is English-oriented; language was not supplied or validated, scores were not evaluated on this corpus, and classifications are exploratory only.</p>
-        <p><strong>Terms:</strong> token frequencies, not a topic model. No hashtags are separately provided. No post-level geographic field exists, so social counts are not joined to Maharashtra weather records.</p>
-        <p><strong>Use terms:</strong> No license, source collector, or platform reuse documentation was included with the provided archive. The dashboard does not display tweet text or per-tweet source identifiers; confirm rights before redistribution or public deployment.</p>
+        {!isSyntheticDemo && (
+          <>
+            <p><strong>Searches represented:</strong> “heat wave india” and “heatwave india”; monthly files under <code>List</code> only. The separate <code>Count</code> workbooks were not treated as tweets or imported.</p>
+            <p><strong>Processing:</strong> 141,606 source rows inspected; missing text excluded; duplicate rows collapsed using normalized timestamp plus case-folded text. No tweet identifier exists, so this key is an approximation and may collapse distinct identical posts. No source timestamps were timezone-converted.</p>
+            <p><strong>Sentiment:</strong> application-calculated VADER scores, not dataset annotations. VADER is English-oriented; language was not supplied or validated, scores were not evaluated on this corpus, and classifications are exploratory only.</p>
+            <p><strong>Terms:</strong> token frequencies, not a topic model. No hashtags are separately provided. No post-level geographic field exists, so social counts are not joined to Maharashtra weather records.</p>
+            <p><strong>Use terms:</strong> No license, source collector, or platform reuse documentation was included with the provided archive. The dashboard does not display tweet text or per-tweet source identifiers; confirm rights before redistribution or public deployment.</p>
+          </>
+        )}
         {overview.dataset.limitations.map((limitation) => <p key={limitation}>{limitation}</p>)}
       </section>
     </>
   );
 }
 
-function SocialHeading() {
+function SocialHeading({ isSyntheticDemo = false }: { isSyntheticDemo?: boolean }) {
   return (
     <div className="view-heading">
       <div>
-        <span className="section-kicker">SOCIAL DATA / LOCAL ARCHIVE</span>
-        <h2>Heatwave Twitter activity</h2>
-        <p>Keyword-search archive analysis, 2010–2017.</p>
+        <span className="section-kicker">
+          {isSyntheticDemo ? 'SOCIAL DATA / SYNTHETIC DEMO' : 'SOCIAL DATA / LOCAL ARCHIVE'}
+        </span>
+        <h2>{isSyntheticDemo ? 'Synthetic Social Sentiment Demo' : 'Heatwave Twitter activity'}</h2>
+        <p>
+          {isSyntheticDemo
+            ? 'Seeded demonstration posts (2026); not the 2010–2017 Twitter archive.'
+            : 'Keyword-search archive analysis, 2010–2017.'}
+        </p>
       </div>
     </div>
   );

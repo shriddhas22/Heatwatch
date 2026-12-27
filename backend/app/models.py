@@ -133,6 +133,7 @@ class Advisory(Base):
     full_text = Column(Text)
     sms_variant = Column(String(160), nullable=True)  # SMS-length
     social_variant = Column(String(280), nullable=True)  # Social post length
+    structured_report = Column(JSON, nullable=True)  # Persisted 9-section structured report
 
 
 class Approval(Base):

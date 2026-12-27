@@ -1,6 +1,8 @@
 {
   "input": "data\\drought\\processed\\maharashtra_rainfall.csv",
-  "rows_used": 972,
+  "rows_total_after_feature_build": 972,
+  "rows_used": 936,
+  "rows_excluded_missing_baseline": 36,
   "feature_columns": [
     "rainfall_mm",
     "rainfall_7d_mm",
@@ -9,6 +11,15 @@
     "consecutive_dry_days",
     "annual_rainfall_anomaly_mm"
   ],
+  "completeness_columns": [
+    "has_complete_7d_window",
+    "has_complete_14d_window",
+    "has_complete_30d_window"
+  ],
+  "feature_notes": {
+    "annual_rainfall_anomaly_mm": "Short-history, strictly past-only rainfall deviation (rainfall_mm - previous_observations_expanding_mean via shift(1)); first observation per region has NaN and is excluded from model fitting.",
+    "rolling_windows": "Rolling 7d/14d/30d sums use min_periods=1 for short-history usability; has_complete_{7,14,30}d_window indicate full consecutive-day windows."
+  },
   "dry_threshold_mm": 1.0,
   "contamination": 0.05,
   "random_state": 42,

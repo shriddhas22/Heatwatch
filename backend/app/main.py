@@ -4,7 +4,7 @@ import json
 import re
 from collections import Counter
 from datetime import date, datetime, timedelta
-from typing import Optional
+from typing import Any, Optional
 from fastapi import FastAPI, Depends, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -25,6 +25,8 @@ from app.services.weather_service import (
     get_maharashtra_weather,
 )
 from app.api.drought import router as drought_router
+from app.api.heatwave import router as heatwave_router
+from app.api.historical_rainfall import router as historical_rainfall_router
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -42,10 +44,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(drought_router)
+app.include_router(heatwave_router)
+app.include_router(historical_rainfall_router)
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 SOCIAL_DATASET_ID = "heatwave-twitter-search"
+SYNTHETIC_SOCIAL_DATASET_ID = "synthetic-social-demo"
 SOCIAL_STOP_WORDS = {
     "about", "after", "again", "against", "also", "because", "been", "before",
     "being", "between", "could", "does", "doing", "down", "each", "from",
@@ -213,9 +218,25 @@ def social_posts(
             status_code=403,
             detail="Tweet text search is disabled because the archive's redistribution terms are undocumented.",
         )
-    query = db.query(models.SocialPost).filter(
-        models.SocialPost.source_dataset == SOCIAL_DATASET_ID
-    ).order_by(models.SocialPost.timestamp.desc(), models.SocialPost.id.desc())
+    archive_exists = (
+        db.query(models.SocialPost.id)
+        .filter(
+            models.SocialPost.source_dataset == SOCIAL_DATASET_ID,
+            models.SocialPost.source_version != "local-seed",
+        )
+        .first()
+        is not None
+    )
+    if archive_exists:
+        query = db.query(models.SocialPost).filter(
+            models.SocialPost.source_dataset == SOCIAL_DATASET_ID,
+            models.SocialPost.source_version != "local-seed",
+        )
+    else:
+        query = db.query(models.SocialPost).filter(
+            models.SocialPost.source_dataset.in_([SOCIAL_DATASET_ID, SYNTHETIC_SOCIAL_DATASET_ID])
+        )
+    query = query.order_by(models.SocialPost.timestamp.desc(), models.SocialPost.id.desc())
     if region:
         query = query.filter(models.SocialPost.region == region)
     if sentiment:
@@ -244,16 +265,35 @@ def social_posts(
 
 @app.get("/social/overview")
 def social_overview(db: Session = Depends(get_db)):
-    posts = db.query(models.SocialPost).filter(
-        models.SocialPost.source_dataset == SOCIAL_DATASET_ID
+    archive_posts = db.query(models.SocialPost).filter(
+        models.SocialPost.source_dataset == SOCIAL_DATASET_ID,
+        models.SocialPost.source_version != "local-seed",
     )
-    total = posts.count()
-    sentiment_counts = dict(
-        db.query(models.SocialPost.sentiment, func.count(models.SocialPost.id))
-        .filter(models.SocialPost.source_dataset == SOCIAL_DATASET_ID)
-        .group_by(models.SocialPost.sentiment)
-        .all()
-    )
+    archive_total = archive_posts.count()
+    is_synthetic_demo = archive_total == 0
+    if is_synthetic_demo:
+        posts = db.query(models.SocialPost).filter(
+            models.SocialPost.source_dataset.in_([SOCIAL_DATASET_ID, SYNTHETIC_SOCIAL_DATASET_ID])
+        )
+        total = posts.count()
+        sentiment_counts = dict(
+            db.query(models.SocialPost.sentiment, func.count(models.SocialPost.id))
+            .filter(models.SocialPost.source_dataset.in_([SOCIAL_DATASET_ID, SYNTHETIC_SOCIAL_DATASET_ID]))
+            .group_by(models.SocialPost.sentiment)
+            .all()
+        )
+    else:
+        posts = archive_posts
+        total = archive_total
+        sentiment_counts = dict(
+            db.query(models.SocialPost.sentiment, func.count(models.SocialPost.id))
+            .filter(
+                models.SocialPost.source_dataset == SOCIAL_DATASET_ID,
+                models.SocialPost.source_version != "local-seed",
+            )
+            .group_by(models.SocialPost.sentiment)
+            .all()
+        )
     term_counts: Counter[str] = Counter()
     month_counts: Counter[str] = Counter()
     year_counts: Counter[int] = Counter()
@@ -289,8 +329,23 @@ def social_overview(db: Session = Depends(get_db)):
         {"year": year, "count": year_counts[year]}
         for year in range(min(year_counts), max(year_counts) + 1)
     ] if year_counts else []
-    return {
-        "dataset": {
+    dataset_meta = (
+        {
+            "id": SYNTHETIC_SOCIAL_DATASET_ID,
+            "name": "Synthetic demonstration social posts",
+            "source_revision": "backend/simulators/seed_db.py (local-seed)",
+            "platform": "Synthetic Demo",
+            "language": "en",
+            "source_path": "backend/simulators/seed_db.py",
+            "license": "Local demonstration seed only",
+            "description": "Locally seeded demonstration posts for UI preview; not the historical 2010–2017 Twitter archive.",
+            "limitations": [
+                "These records are synthetic demonstration posts generated by seed_db.py.",
+                "To load the 2010–2017 Twitter archive, run scripts.import_heatwave_twitter with the workbook archive.",
+            ],
+        }
+        if is_synthetic_demo and total > 0
+        else {
             "id": SOCIAL_DATASET_ID,
             "name": "Heatwave-related Twitter search archive",
             "source_revision": "locally provided Excel workbooks; source release not documented",
@@ -306,7 +361,10 @@ def social_overview(db: Session = Depends(get_db)):
                 "Keyword relevance to India does not establish that a tweet originated in India or Maharashtra.",
                 "Keyword-search results are not a representative sample of public opinion and may include duplicates or query bias.",
             ],
-        },
+        }
+    )
+    return {
+        "dataset": dataset_meta,
         "total": total,
         "source_record_count": total,
         "sentiment_method": {
@@ -337,24 +395,351 @@ def advisories(db: Session = Depends(get_db)):
     return [serialize(item) for item in db.query(models.Advisory).order_by(models.Advisory.timestamp.desc()).limit(100).all()]
 
 
+def _evaluate_observation_freshness(
+    obs_date_val: Any,
+    reference_dt: datetime,
+    max_age_days: int,
+) -> dict[str, Any]:
+    """Classify observation freshness relative to advisory generation time."""
+    if not obs_date_val:
+        return {"status": "missing", "observation_date": None, "age_days": None, "max_age_days": max_age_days}
+    try:
+        if isinstance(obs_date_val, date) and not isinstance(obs_date_val, datetime):
+            parsed = obs_date_val
+        elif isinstance(obs_date_val, datetime):
+            parsed = obs_date_val.date()
+        else:
+            parsed = date.fromisoformat(str(obs_date_val)[:10])
+    except ValueError:
+        return {"status": "missing", "observation_date": None, "age_days": None, "max_age_days": max_age_days}
+
+    age_days = (reference_dt.date() - parsed).days
+    status = "fresh" if age_days <= max_age_days else "stale"
+    return {
+        "status": status,
+        "observation_date": parsed.isoformat(),
+        "age_days": age_days,
+        "max_age_days": max_age_days,
+    }
+
+
 @app.post("/advisories/generate")
 def generate_advisory(request: AdvisoryGenerateRequest, token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    from app.services.drought.district_analytics import district_analytics
+
     user = current_user(token, db)
-    forecast = db.query(models.Forecast).filter(models.Forecast.region == request.region).order_by(models.Forecast.timestamp.desc()).first()
-    high_temp = round(forecast.tmax_mean if forecast else 40.0, 1)
-    actions = "Drink water regularly; avoid peak afternoon heat; check on older adults and children."
-    if request.target_stakeholder == "Farmers":
-        actions = "Irrigate before sunrise or after sunset; protect livestock; monitor crop stress."
-    prefix = {"hi": "वर्षा विसंगती इशारा", "mr": "पाऊस विसंगती इशारा"}.get(request.language, "Rainfall anomaly advisory")
-    full_text = f"{prefix}: {request.region} is under a {request.severity.lower()} heat alert. Maximum temperature may reach {high_temp} C. {actions}"
-    advisory = models.Advisory(region=request.region, target_stakeholder=request.target_stakeholder, language=request.language,
-        severity=request.severity, date_from=datetime.utcnow(), date_to=datetime.utcnow() + timedelta(days=1),
-        actions=actions, full_text=full_text, sms_variant=full_text[:160], social_variant=full_text[:280],
-        created_by=user.id if user else None, status="Draft")
+    advisory_type = (request.advisory_type or "heatwave").strip().lower()
+    if advisory_type not in {"heatwave", "rainfall"}:
+        advisory_type = "heatwave"
+
+    resolved_region = district_analytics.resolve_district_name(request.region)
+    if resolved_region["status"] == "ambiguous":
+        raise HTTPException(
+            status_code=400,
+            detail=f"{resolved_region['message']} Please select Mumbai City or Mumbai Suburban.",
+        )
+    target_region = resolved_region["canonical"] if resolved_region["status"] == "resolved" else request.region.strip()
+
+    now_utc = datetime.utcnow()
+    valid_to = now_utc + timedelta(days=1)
+
+    stakeholder_actions = {
+        "heatwave": {
+            "Citizens": "Stay hydrated; avoid direct sun between 12:00 PM and 4:00 PM; check on older adults, children, and outdoor workers.",
+            "Farmers": "Schedule field work and irrigation before sunrise or after sunset; provide shaded water for livestock.",
+            "Health": "Prepare ORS hydration corners and heat-stress triage protocols; monitor vulnerable admissions.",
+            "Municipal": "Activate shaded cooling shelters, public drinking water points, and daytime outdoor-work advisories.",
+        },
+        "rainfall": {
+            "Citizens": "Monitor local water-supply bulletins; conserve household water during extended dry spells or avoid waterlogged routes during heavy rain.",
+            "Farmers": "Adopt moisture-conservation mulching during dry spells; align sowing/irrigation with verified IMD district advisories.",
+            "Health": "Monitor water quality and vector-borne risk following sudden precipitation anomalies.",
+            "Municipal": "Inspect drainage/reservoir levels and coordinate water-tanker contingency plans if dry streaks persist.",
+        },
+    }
+    actions = stakeholder_actions[advisory_type].get(
+        request.target_stakeholder,
+        stakeholder_actions[advisory_type]["Citizens"],
+    )
+
+    supporting_observations = ""
+    relevant_evidence = ""
+    potential_implications = ""
+    data_sources_and_limitations = ""
+    situation_overview = ""
+
+    if advisory_type == "rainfall":
+        from app.services.prediction_service import prediction_service
+
+        latest_obs = prediction_service.get_latest_observation(target_region)
+        anomaly_diag = prediction_service.detect_anomalies(district=target_region)
+        drought_eval = prediction_service.assess_drought(district=target_region)
+        freshness = _evaluate_observation_freshness(
+            latest_obs.get("observation_date") if latest_obs else None,
+            now_utc,
+            settings.advisory_max_observation_age_days,
+        )
+
+        if latest_obs and anomaly_diag.get("status") == "success" and freshness["status"] == "fresh":
+            obs_date = freshness["observation_date"]
+            age_days = freshness["age_days"]
+            rain_mm = latest_obs.get("rainfall_mm")
+            rain_7d = latest_obs.get("rainfall_7d_mm")
+            rain_30d = latest_obs.get("rainfall_30d_mm")
+            dry_days = latest_obs.get("consecutive_dry_days")
+            if_info = anomaly_diag.get("isolation_forest", {})
+            ae_info = anomaly_diag.get("autoencoder", {})
+            consensus = anomaly_diag.get("consensus", {})
+
+            supporting_observations = (
+                f"Latest verified record ({obs_date}, {age_days} day(s) old): daily rainfall {rain_mm} mm, "
+                f"7-day total {rain_7d} mm, 30-day partial accumulation {rain_30d} mm, "
+                f"consecutive dry days (<=1 mm/day): {dry_days}."
+            )
+            relevant_evidence = (
+                f"Dual-model anomaly diagnostic ({obs_date}): {consensus.get('verdict')} "
+                f"(Isolation Forest score={if_info.get('score')}, flagged={if_info.get('is_anomaly')}; "
+                f"Autoencoder MSE={ae_info.get('reconstruction_error')} vs threshold={ae_info.get('threshold')}, "
+                f"flagged={ae_info.get('is_anomaly')}). Rule-based baseline category: {drought_eval.get('category')}."
+            )
+            situation_overview = (
+                f"Rainfall anomaly advisory for {target_region} ({request.severity} level) "
+                f"based on current IMD district rainfall records through {obs_date} (data age: {age_days} day(s))."
+            )
+            domain_title = "Rainfall Anomaly Advisory"
+            prefix = {"hi": "वर्षा विसंगती इशारा", "mr": "पाऊस विसंगती इशारा"}.get(request.language, domain_title)
+        elif latest_obs and anomaly_diag.get("status") == "success" and freshness["status"] == "stale":
+            obs_date = freshness["observation_date"]
+            age_days = freshness["age_days"]
+            rain_mm = latest_obs.get("rainfall_mm")
+            rain_7d = latest_obs.get("rainfall_7d_mm")
+            rain_30d = latest_obs.get("rainfall_30d_mm")
+            dry_days = latest_obs.get("consecutive_dry_days")
+            if_info = anomaly_diag.get("isolation_forest", {})
+            ae_info = anomaly_diag.get("autoencoder", {})
+            consensus = anomaly_diag.get("consensus", {})
+
+            supporting_observations = (
+                f"Historical observation ({obs_date}, {age_days} days old — STALE relative to {now_utc.date().isoformat()}): "
+                f"daily rainfall {rain_mm} mm, 7-day total {rain_7d} mm, 30-day partial accumulation {rain_30d} mm, "
+                f"consecutive dry days (<=1 mm/day): {dry_days}."
+            )
+            relevant_evidence = (
+                f"Historical dual-model diagnostic ({obs_date}, {age_days} days old; does NOT justify current operational severity): "
+                f"{consensus.get('verdict')} (Isolation Forest score={if_info.get('score')}, flagged={if_info.get('is_anomaly')}; "
+                f"Autoencoder MSE={ae_info.get('reconstruction_error')} vs threshold={ae_info.get('threshold')}, "
+                f"flagged={ae_info.get('is_anomaly')}). Historical rule-based category: {drought_eval.get('category')}."
+            )
+            situation_overview = (
+                f"Historical Rainfall Analysis / Insufficient-Current-Data Draft for {target_region} "
+                f"(requested {request.severity} level). Latest verified observation is from {obs_date} "
+                f"({age_days} days old, exceeding the {settings.advisory_max_observation_age_days}-day freshness threshold); "
+                "this draft does NOT represent current rainfall conditions or a current operational alert."
+            )
+            domain_title = "Historical Rainfall Analysis (Stale Observation)"
+            prefix = f"Historical Rainfall Analysis (Observation {obs_date}, {age_days}d old — Insufficient Current Data)"
+        else:
+            supporting_observations = (
+                f"No verified district rainfall observations are currently loaded for '{target_region}'."
+            )
+            relevant_evidence = (
+                "Dual-model rainfall anomaly scores are unavailable for this region; no observations were invented."
+            )
+            situation_overview = (
+                f"Insufficient-Current-Data Draft for {target_region} (requested {request.severity} level) "
+                "prepared without verified district rainfall observations."
+            )
+            domain_title = "Rainfall Draft (Insufficient Current Data)"
+            prefix = "Insufficient-Current-Data Rainfall Draft"
+
+        potential_implications = (
+            "Sustained dry spells or sharp precipitation deviations may affect soil moisture, sowing schedules, "
+            "and local water availability for the target stakeholder group."
+        )
+        data_sources_and_limitations = (
+            "Source: IMD district daily rainfall dataset (maharashtra_rainfall.csv) and unsupervised Isolation Forest / "
+            f"Autoencoder models. Freshness: status={freshness['status']} (observation_date={freshness['observation_date']}, "
+            f"age_days={freshness['age_days']}, threshold={freshness['max_age_days']} days). "
+            "Limitation: Unsupervised anomaly flags indicate statistical rainfall deviations, not confirmed drought events, "
+            "and stale or missing observations cannot justify current operational severity or official IMD declarations."
+        )
+    else:
+        from app.api.heatwave import get_baseline_index
+        from app.services.heatwave import DailyTemperatureObservation, evaluate_district_series
+        from app.services.weather_service import get_maharashtra_district_daily_tmax
+
+        baseline = get_baseline_index()
+        screened_note = None
+        try:
+            daily_payload = get_maharashtra_district_daily_tmax()
+            matched = next(
+                (d for d in daily_payload.get("districts", []) if d.get("district", "").casefold() == target_region.casefold()),
+                None,
+            )
+        except Exception:
+            matched = None
+
+        if matched and not matched.get("is_fallback") and baseline:
+            series = [
+                DailyTemperatureObservation(
+                    district=matched["district"],
+                    observation_date=date.fromisoformat(item["date"][:10]),
+                    tmax_c=item.get("tmax_c"),
+                    source=matched.get("source", "open_meteo_forecast_daily"),
+                    is_fallback=False,
+                )
+                for item in matched.get("daily", [])
+                if isinstance(item.get("date"), str)
+            ]
+            if series:
+                latest_hw = evaluate_district_series(series, baseline)[-1]
+                screened_note = latest_hw
+
+        freshness = _evaluate_observation_freshness(
+            screened_note.observation_date if screened_note and screened_note.tmax_c is not None else None,
+            now_utc,
+            settings.advisory_max_observation_age_days,
+        )
+
+        if screened_note and screened_note.tmax_c is not None and freshness["status"] == "fresh":
+            dep_str = (
+                f"{screened_note.departure_c:+.1f} C"
+                if screened_note.departure_c is not None
+                else "Unavailable"
+            )
+            norm_str = (
+                f"{screened_note.normal_tmax_c:.1f} C"
+                if screened_note.normal_tmax_c is not None
+                else "Unavailable"
+            )
+            supporting_observations = (
+                f"Open-Meteo daily Tmax ({screened_note.observation_date.isoformat()}, {freshness['age_days']} day(s) old): "
+                f"{screened_note.tmax_c:.1f} C at representative coordinate; "
+                f"provisional 1991-2020 normal Tmax: {norm_str}; departure: {dep_str}."
+            )
+            relevant_evidence = (
+                f"District Heatwave Screening Indicator (IMD-criteria-based): {screened_note.classification} "
+                f"({screened_note.region_type} threshold, consecutive qualifying days: {screened_note.consecutive_days})."
+            )
+            situation_overview = (
+                f"Heatwave screening advisory for {target_region} ({request.severity} level) "
+                f"grounded in current Open-Meteo daily Tmax ({freshness['observation_date']}) and provisional 1991-2020 baseline."
+            )
+            domain_title = "Heatwave Screening Advisory"
+            prefix = {"hi": "उष्णतेची लाट तपासणी इशारा", "mr": "उष्णतेच्या लाटेचा इशारा"}.get(request.language, domain_title)
+        elif screened_note and screened_note.tmax_c is not None and freshness["status"] == "stale":
+            dep_str = (
+                f"{screened_note.departure_c:+.1f} C"
+                if screened_note.departure_c is not None
+                else "Unavailable"
+            )
+            supporting_observations = (
+                f"Historical Open-Meteo daily Tmax ({screened_note.observation_date.isoformat()}, {freshness['age_days']} days old — STALE): "
+                f"{screened_note.tmax_c:.1f} C; departure: {dep_str}."
+            )
+            relevant_evidence = (
+                f"Historical Heatwave Screening Indicator ({screened_note.observation_date.isoformat()}, {freshness['age_days']} days old; "
+                f"does NOT justify current operational severity): {screened_note.classification}."
+            )
+            situation_overview = (
+                f"Historical Heatwave Screening Analysis / Insufficient-Current-Data Draft for {target_region} "
+                f"(requested {request.severity} level). Latest observation ({freshness['observation_date']}) is {freshness['age_days']} days old."
+            )
+            domain_title = "Historical Heatwave Screening Analysis (Stale Observation)"
+            prefix = f"Historical Heatwave Analysis (Observation {freshness['observation_date']}, {freshness['age_days']}d old)"
+        else:
+            supporting_observations = (
+                f"Live Open-Meteo daily Tmax screening data is unavailable or excluded (fallback) for '{target_region}'; "
+                "no synthetic temperature readings are used."
+            )
+            relevant_evidence = (
+                "No live district heatwave screening classification is available for this region; "
+                "verify current IMD regional bulletins before operational release."
+            )
+            situation_overview = (
+                f"Insufficient-Current-Data Draft for {target_region} (requested {request.severity} level) "
+                "pending verified local temperature observations."
+            )
+            domain_title = "Heatwave Draft (Insufficient Current Data)"
+            prefix = "Insufficient-Current-Data Heatwave Draft"
+
+        potential_implications = (
+            "Elevated daytime maximum temperatures and consecutive warm days increase thermal stress risks "
+            "for outdoor labor, vulnerable populations, and local water/power demand."
+        )
+        data_sources_and_limitations = (
+            "Source: Open-Meteo daily temperature_2m_max and provisional 1991-2020 Open-Meteo Archive baseline. "
+            f"Freshness: status={freshness['status']} (observation_date={freshness['observation_date']}, "
+            f"age_days={freshness['age_days']}, threshold={freshness['max_age_days']} days). "
+            "Limitation: Single-coordinate screening indicator only; not an official IMD subdivision heatwave declaration "
+            "(which requires >=2 stations for >=2 consecutive days)."
+        )
+
+    full_text = f"{prefix}: {target_region} ({request.target_stakeholder}, {request.severity} level). {supporting_observations} {actions}"
+    advisory = models.Advisory(
+        region=target_region,
+        target_stakeholder=request.target_stakeholder,
+        language=request.language,
+        severity=request.severity,
+        date_from=now_utc,
+        date_to=valid_to,
+        actions=actions,
+        full_text=full_text,
+        sms_variant=full_text[:160],
+        social_variant=full_text[:280],
+        created_by=user.id if user else None,
+        status="Draft",
+    )
     db.add(advisory)
+    db.flush()
+
+    if freshness["status"] == "fresh":
+        severity_and_validity = (
+            f"{advisory.severity} · Valid {now_utc.strftime('%Y-%m-%d %H:%M UTC')} to "
+            f"{valid_to.strftime('%Y-%m-%d %H:%M UTC')} "
+            f"(Observation: {freshness['observation_date']}, age: {freshness['age_days']}d)"
+        )
+    elif freshness["status"] == "stale":
+        severity_and_validity = (
+            f"Historical Analysis Only (Requested: {advisory.severity}) · "
+            f"Generated {now_utc.strftime('%Y-%m-%d %H:%M UTC')} · No current operational validity "
+            f"(latest observation {freshness['observation_date']}, {freshness['age_days']} days old)"
+        )
+    else:
+        severity_and_validity = (
+            f"Insufficient Current Data (Requested: {advisory.severity}) · "
+            f"Generated {now_utc.strftime('%Y-%m-%d %H:%M UTC')} · No current operational validity"
+        )
+
+    structured_report = {
+        "title_and_reference": f"{domain_title} — Ref #ADV-{advisory.id:04d}",
+        "advisory_type": advisory_type,
+        "target_region_and_stakeholder": f"{advisory.region} · {advisory.target_stakeholder} ({advisory.language.upper()})",
+        "severity_and_validity": severity_and_validity,
+        "situation_overview": situation_overview,
+        "supporting_observations": supporting_observations,
+        "relevant_evidence": relevant_evidence,
+        "potential_implications": potential_implications,
+        "recommended_actions": actions,
+        "data_sources_and_limitations": data_sources_and_limitations,
+        "data_freshness": {
+            **freshness,
+            "generated_at": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
+        },
+    }
+    advisory.structured_report = structured_report
     db.commit()
     db.refresh(advisory)
     return serialize(advisory)
+
+
+ALLOWED_ADVISORY_TRANSITIONS: dict[str, set[str]] = {
+    "Draft": {"UnderReview", "Approved", "Rejected"},
+    "UnderReview": {"Approved", "Rejected"},
+    "Approved": {"Disseminated", "Rejected"},
+    "Rejected": set(),
+    "Disseminated": set(),
+}
 
 
 @app.post("/advisories/{advisory_id}/review")
@@ -365,9 +750,32 @@ def review_advisory(advisory_id: int, request: AdvisoryApprovalRequest, token: O
         raise HTTPException(status_code=404, detail="Advisory not found")
     if request.action not in {"Approved", "Rejected", "UnderReview", "Disseminated"}:
         raise HTTPException(status_code=400, detail="Unsupported workflow action")
+    if advisory.status == "Disseminated" and request.action == "Disseminated":
+        raise HTTPException(status_code=409, detail="Advisory has already been disseminated; duplicate dissemination is not allowed.")
+    allowed_next = ALLOWED_ADVISORY_TRANSITIONS.get(advisory.status, set())
+    if request.action not in allowed_next:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status transition from '{advisory.status}' to '{request.action}'.",
+        )
+    if request.action == "Disseminated":
+        report = advisory.structured_report if isinstance(advisory.structured_report, dict) else {}
+        freshness = report.get("data_freshness") if isinstance(report.get("data_freshness"), dict) else {}
+        freshness_status = freshness.get("status")
+        if freshness_status != "fresh":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot publicly disseminate advisory #{advisory.id}: observation freshness status is "
+                    f"'{freshness_status or 'unknown'}'. Only advisories backed by verified 'fresh' observations "
+                    "may be disseminated; historical or insufficient-current-data advisories are restricted to internal review."
+                ),
+            )
     advisory.status = request.action
     advisory.updated_by = user.id if user else None
     db.add(models.Approval(advisory_id=advisory.id, reviewer_id=user.id if user else None, action=request.action, comment=request.comment, reason=request.reason))
+    if request.action == "Disseminated":
+        db.add(models.Dissemination(advisory_id=advisory.id, channel="Dashboard", delivery_status="Sent", impressions=0))
     db.commit()
     db.refresh(advisory)
     return serialize(advisory)

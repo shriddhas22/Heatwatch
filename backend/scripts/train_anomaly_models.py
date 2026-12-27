@@ -3,6 +3,12 @@
 This script does not assign drought labels. It builds rainfall-history features,
 trains Isolation Forest and the existing autoencoder, and writes artifacts that
 can be consumed by the model-comparison API later.
+
+Note on ``annual_rainfall_anomaly_mm``:
+    The feature name is preserved for API and artifact compatibility, but it
+    represents a short-history, strictly past-only rainfall deviation
+    (``rainfall_mm - previous_observations_expanding_mean``) computed
+    independently per region/district—not a 30-year climatological annual normal.
 """
 from __future__ import annotations
 
@@ -27,6 +33,12 @@ FEATURE_COLUMNS = [
     "consecutive_dry_days",
     "annual_rainfall_anomaly_mm",
 ]
+COMPLETENESS_WINDOWS = (7, 14, 30)
+COMPLETENESS_COLUMNS = [
+    "has_complete_7d_window",
+    "has_complete_14d_window",
+    "has_complete_30d_window",
+]
 
 
 def _region_key(frame: pd.DataFrame) -> pd.Series:
@@ -47,8 +59,31 @@ def _consecutive_dry_days(values: pd.Series, threshold_mm: float) -> pd.Series:
     return pd.Series(streak, index=values.index)
 
 
+def _consecutive_valid_days(dates: pd.Series) -> pd.Series:
+    """Count consecutive calendar days with valid observations within a sorted region."""
+    diffs = dates.diff().dt.days
+    counts = np.ones(len(dates), dtype=np.int64)
+    for index in range(1, len(dates)):
+        if diffs.iloc[index] == 1:
+            counts[index] = counts[index - 1] + 1
+        else:
+            counts[index] = 1
+    return pd.Series(counts, index=dates.index)
+
+
 def build_features(frame: pd.DataFrame, dry_threshold_mm: float = 1.0) -> pd.DataFrame:
-    """Create the six numeric features used by both anomaly models."""
+    """Create the six numeric features and window-completeness flags per region.
+
+    Rolling totals use ``min_periods=1`` so short-history (e.g. 27-day) district
+    datasets remain usable, while ``has_complete_{7,14,30}d_window`` explicitly
+    record whether each window contains the full required count of consecutive
+    daily observations.
+
+    ``annual_rainfall_anomaly_mm`` is computed as ``rainfall_mm`` minus the
+    strictly past-only expanding mean (``shift(1)``) within each region. The
+    first observation per region has ``NaN`` for this feature and is not filled
+    with zero.
+    """
     required = {"observation_date", "rainfall_mm"}
     missing = required - set(frame.columns)
     if missing:
@@ -59,30 +94,39 @@ def build_features(frame: pd.DataFrame, dry_threshold_mm: float = 1.0) -> pd.Dat
     result["rainfall_mm"] = pd.to_numeric(result["rainfall_mm"], errors="coerce")
     result["_region_key"] = _region_key(result)
     result = result.dropna(subset=["observation_date", "rainfall_mm"]).sort_values(
-        ["_region_key", "observation_date"]
+        ["_region_key", "observation_date"], kind="stable"
     )
     if result.empty:
         raise ValueError("No valid rainfall observations are available for training")
 
     grouped_rainfall = result.groupby("_region_key", sort=False)["rainfall_mm"]
-    for window in (7, 14, 30):
+    for window in COMPLETENESS_WINDOWS:
         result[f"rainfall_{window}d_mm"] = grouped_rainfall.transform(
-            lambda values, window=window: values.rolling(window, min_periods=window).sum()
+            lambda values, window=window: values.rolling(window, min_periods=1).sum()
         )
+
+    consecutive_days = result.groupby("_region_key", sort=False)["observation_date"].transform(
+        _consecutive_valid_days
+    )
+    for window in COMPLETENESS_WINDOWS:
+        result[f"has_complete_{window}d_window"] = (consecutive_days >= window).astype(bool)
+
     result["consecutive_dry_days"] = result.groupby("_region_key", sort=False)["rainfall_mm"].transform(
         lambda values: _consecutive_dry_days(values, dry_threshold_mm)
     )
 
-    result["_year"] = result["observation_date"].dt.year
-    annual = (
-        result.groupby(["_region_key", "_year"], sort=False, as_index=False)["rainfall_mm"]
-        .sum()
-        .rename(columns={"rainfall_mm": "_annual_total"})
+    prior_expanding_mean = grouped_rainfall.transform(
+        lambda values: values.expanding(min_periods=1).mean().shift(1)
     )
-    annual["_annual_mean"] = annual.groupby("_region_key", sort=False)["_annual_total"].transform("mean")
-    result = result.merge(annual, on=["_region_key", "_year"], how="left", validate="many_to_one")
-    result["annual_rainfall_anomaly_mm"] = result["_annual_total"] - result["_annual_mean"]
-    return result.dropna(subset=FEATURE_COLUMNS).reset_index(drop=True)
+    result["annual_rainfall_anomaly_mm"] = result["rainfall_mm"] - prior_expanding_mean
+    return result.reset_index(drop=True)
+
+
+def eligible_feature_rows(features: pd.DataFrame) -> pd.DataFrame:
+    """Return rows with all six finite model features (excludes Day-1 NaN baselines)."""
+    matrix = features.loc[:, FEATURE_COLUMNS].to_numpy(dtype=np.float64)
+    mask = np.isfinite(matrix).all(axis=1)
+    return features.loc[mask].reset_index(drop=True)
 
 
 def train_models(
@@ -100,7 +144,10 @@ def train_models(
     source = Path(input_path)
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    features = build_features(pd.read_csv(source), dry_threshold_mm=dry_threshold_mm)
+    all_features = build_features(pd.read_csv(source), dry_threshold_mm=dry_threshold_mm)
+    features = eligible_feature_rows(all_features)
+    if len(features) < 2:
+        raise ValueError("At least two eligible observations with prior history are required")
     values = features[FEATURE_COLUMNS].to_numpy(dtype=np.float64)
 
     isolation_forest = IsolationForest(
@@ -122,12 +169,26 @@ def train_models(
     autoencoder_scores = autoencoder.score(values)
     scored["autoencoder_score"] = [item["anomaly_score"] for item in autoencoder_scores]
     scored["autoencoder_is_anomaly"] = [item["is_anomaly"] for item in autoencoder_scores]
-    scored.drop(columns=["_region_key", "_year"]).to_csv(output / "training_scores.csv", index=False)
+    scored.drop(columns=["_region_key"]).to_csv(output / "training_scores.csv", index=False)
 
     metadata = {
         "input": str(source),
+        "rows_total_after_feature_build": int(len(all_features)),
         "rows_used": int(len(features)),
+        "rows_excluded_missing_baseline": int(len(all_features) - len(features)),
         "feature_columns": FEATURE_COLUMNS,
+        "completeness_columns": COMPLETENESS_COLUMNS,
+        "feature_notes": {
+            "annual_rainfall_anomaly_mm": (
+                "Short-history, strictly past-only rainfall deviation "
+                "(rainfall_mm - previous_observations_expanding_mean via shift(1)); "
+                "first observation per region has NaN and is excluded from model fitting."
+            ),
+            "rolling_windows": (
+                "Rolling 7d/14d/30d sums use min_periods=1 for short-history usability; "
+                "has_complete_{7,14,30}d_window indicate full consecutive-day windows."
+            ),
+        },
         "dry_threshold_mm": dry_threshold_mm,
         "contamination": contamination,
         "random_state": random_state,

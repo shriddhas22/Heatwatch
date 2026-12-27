@@ -51,3 +51,6 @@ seed_output.log
 /data/drought/processed/*
 !/data/drought/processed/maharashtra_rainfall.csv
 /data/drought/artifacts/
+
+# Local ML model backups
+backend/data/ml/*-backup-*/

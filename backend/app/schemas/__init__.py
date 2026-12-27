@@ -14,6 +14,7 @@ class AdvisoryGenerateRequest(BaseModel):
 	language: str = "en"
 	reading_level: Optional[str] = "normal"
 	severity: str
+	advisory_type: Optional[str] = "heatwave"
 
 
 class AdvisoryApprovalRequest(BaseModel):

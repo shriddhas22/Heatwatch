@@ -1,0 +1,19 @@
+{
+  "baseline_source": "open_meteo_archive_provisional",
+  "is_provisional": true,
+  "official_imd_normal": false,
+  "reanalysis_product": "Open-Meteo Historical Weather API (ERA5 / ERA5-Land)",
+  "spatial_resolution": "0.25 deg ERA5 / 0.1 deg ERA5-Land interpolated to representative district coordinates",
+  "reference_period": {
+    "start": "1991-01-01",
+    "end": "2020-12-31"
+  },
+  "leap_year_handling": "Calendar-day (month, day) mean across all valid years in 1991-2020, including Feb 29 across 8 leap years",
+  "districts": 36,
+  "rows_written": 13176,
+  "generated_at_utc": "2026-12-24T15:12:26.005085+00:00",
+  "limitations": [
+    "Derived from numerical reanalysis interpolated to a single representative coordinate per district.",
+    "Not an official IMD station or gridded observational normal."
+  ]
+}

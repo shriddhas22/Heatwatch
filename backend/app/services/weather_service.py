@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
@@ -66,10 +67,10 @@ class WeatherServiceError(Exception):
     """Raised when Open-Meteo cannot provide a usable weather response."""
 
 
-def _fetch_open_meteo_json(url: str) -> Dict[str, Any]:
+def _fetch_open_meteo_json(url: str, timeout: int = 10) -> Dict[str, Any]:
     """Fetch and parse JSON from Open-Meteo, raising a clean service error on failure."""
     try:
-        with urlopen(url, timeout=10) as response:
+        with urlopen(url, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except (URLError, TimeoutError, OSError) as exc:
         raise WeatherServiceError("Unable to reach Open-Meteo.") from exc
@@ -110,6 +111,9 @@ def get_current_weather(latitude: float, longitude: float):
             "humidity": current["relative_humidity_2m"],
             "wind_speed": current["wind_speed_10m"],
             "pressure": current["surface_pressure"],
+            "source": "open_meteo_live",
+            "is_fallback": False,
+            "success": True,
         }
     except (KeyError, TypeError) as exc:
         raise WeatherServiceError(
@@ -117,7 +121,7 @@ def get_current_weather(latitude: float, longitude: float):
         ) from exc
 
 
-def get_historical_weather(latitude: float, longitude: float, start_date: str, end_date: str):
+def get_historical_weather(latitude: float, longitude: float, start_date: str, end_date: str, timeout: int = 10):
     """Fetch historical weather data from Open-Meteo for a date range and normalize it for HeatWatch."""
     params = {
         "latitude": latitude,
@@ -133,7 +137,7 @@ def get_historical_weather(latitude: float, longitude: float, start_date: str, e
         "timezone": "Asia/Kolkata",
     }
 
-    data = _fetch_open_meteo_json(f"{OPEN_METEO_ARCHIVE_URL}?{urlencode(params)}")
+    data = _fetch_open_meteo_json(f"{OPEN_METEO_ARCHIVE_URL}?{urlencode(params)}", timeout=timeout)
 
     try:
         daily = data["daily"]
@@ -165,6 +169,8 @@ def get_historical_weather(latitude: float, longitude: float, start_date: str, e
         "start_date": start_date,
         "end_date": end_date,
         "daily": normalized_daily,
+        "source": "open_meteo_archive",
+        "is_fallback": False,
     }
 
 
@@ -181,6 +187,7 @@ def get_temperature_category(temperature: float) -> str:
 
 _LOCATIONS_CACHE: Dict[str, Any] = {"timestamp": 0, "data": None}
 _DISTRICTS_CACHE: Dict[str, Any] = {"timestamp": 0, "data": None}
+_DAILY_TMAX_CACHE: Dict[str, Any] = {"timestamp": 0, "data": None}
 CACHE_TTL = 300
 
 
@@ -197,6 +204,8 @@ def _fetch_single_location(place: dict) -> dict:
             "humidity": weather["humidity"],
             "wind_speed": weather["wind_speed"],
             "pressure": weather["pressure"],
+            "source": "open_meteo_live",
+            "is_fallback": False,
             "success": True,
         }
     except Exception:
@@ -212,6 +221,8 @@ def _fetch_single_location(place: dict) -> dict:
             "humidity": 55.0,
             "wind_speed": 11.5,
             "pressure": 1012.0,
+            "source": "synthetic_fallback",
+            "is_fallback": True,
             "success": False,
         }
 
@@ -231,6 +242,8 @@ def _fetch_single_district(district: dict) -> dict:
             "wind_speed": weather["wind_speed"],
             "pressure": weather["pressure"],
             "category": get_temperature_category(temp),
+            "source": "open_meteo_live",
+            "is_fallback": False,
             "success": True,
         }
     except Exception:
@@ -247,6 +260,8 @@ def _fetch_single_district(district: dict) -> dict:
             "wind_speed": 12.0,
             "pressure": 1013.0,
             "category": get_temperature_category(base),
+            "source": "synthetic_fallback",
+            "is_fallback": True,
             "success": False,
         }
 
@@ -260,32 +275,210 @@ def get_maharashtra_weather():
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         results = list(executor.map(_fetch_single_location, MAHARASHTRA_LOCATIONS))
 
-    locations = [r for r in results if r.pop("success", False)]
-    if not locations:
-        locations = results
-    else:
-        for r in results:
-            r.pop("success", None)
+    live_locations = [r for r in results if not r.get("is_fallback")]
+    fallback_locations = [r for r in results if r.get("is_fallback")]
+    locations = live_locations if live_locations else results
+    failed_locations = [
+        {"name": r["name"], "error": "Open-Meteo unavailable; using synthetic fallback"}
+        for r in fallback_locations
+    ]
+    all_fallback = len(live_locations) == 0 and len(results) > 0
+    source = (
+        "synthetic_fallback"
+        if all_fallback
+        else ("mixed_with_fallback" if fallback_locations else "open_meteo_live")
+    )
 
-    data = {"locations": locations, "failed_locations": []}
+    data = {
+        "locations": locations,
+        "failed_locations": failed_locations,
+        "source": source,
+        "is_fallback": all_fallback,
+        "has_fallback": bool(fallback_locations),
+    }
     _LOCATIONS_CACHE["timestamp"] = now
     _LOCATIONS_CACHE["data"] = data
     return data
 
 
+def _fallback_district(district: dict) -> dict:
+    now_iso = datetime.now().strftime("%Y-%m-%dT%H:%M")
+    base = round(31.5 + (district["latitude"] - 18.0) * 0.35 + (district["longitude"] - 73.0) * 0.2, 1)
+    return {
+        "district": district["district"],
+        "latitude": district["latitude"],
+        "longitude": district["longitude"],
+        "timestamp": now_iso,
+        "temperature": base,
+        "apparent_temperature": round(base + 3.0, 1),
+        "humidity": 56.0,
+        "wind_speed": 12.0,
+        "pressure": 1013.0,
+        "category": get_temperature_category(base),
+        "source": "synthetic_fallback",
+        "is_fallback": True,
+        "success": False,
+    }
+
+
 def get_maharashtra_district_weather():
-    """Fetch near-real-time weather for Maharashtra's 36 districts using representative coordinates."""
+    """Fetch near-real-time weather for Maharashtra's 36 districts in a single Open-Meteo batch request."""
     now = time.time()
     if _DISTRICTS_CACHE["data"] and (now - _DISTRICTS_CACHE["timestamp"]) < CACHE_TTL:
         return _DISTRICTS_CACHE["data"]
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as executor:
-        results = list(executor.map(_fetch_single_district, MAHARASHTRA_DISTRICTS))
+    params = {
+        "latitude": ",".join(str(d["latitude"]) for d in MAHARASHTRA_DISTRICTS),
+        "longitude": ",".join(str(d["longitude"]) for d in MAHARASHTRA_DISTRICTS),
+        "current": (
+            "temperature_2m,"
+            "relative_humidity_2m,"
+            "apparent_temperature,"
+            "wind_speed_10m,"
+            "surface_pressure"
+        ),
+        "temperature_unit": "celsius",
+        "wind_speed_unit": "kmh",
+        "timezone": "Asia/Kolkata",
+    }
+    url = f"{OPEN_METEO_URL}?{urlencode(params)}"
 
-    for r in results:
-        r.pop("success", None)
+    results: List[Dict[str, Any]] = []
+    try:
+        raw = _fetch_open_meteo_json(url)
+        items = raw if isinstance(raw, list) else [raw]
+        if len(items) != len(MAHARASHTRA_DISTRICTS):
+            raise WeatherServiceError("Unexpected district count in Open-Meteo batch response.")
 
-    data = {"districts": results, "failed_districts": []}
+        for district_meta, item in zip(MAHARASHTRA_DISTRICTS, items):
+            try:
+                current = item["current"]
+                temp = current["temperature_2m"]
+                results.append(
+                    {
+                        "district": district_meta["district"],
+                        "latitude": district_meta["latitude"],
+                        "longitude": district_meta["longitude"],
+                        "timestamp": current["time"],
+                        "temperature": temp,
+                        "apparent_temperature": current["apparent_temperature"],
+                        "humidity": current["relative_humidity_2m"],
+                        "wind_speed": current["wind_speed_10m"],
+                        "pressure": current["surface_pressure"],
+                        "category": get_temperature_category(temp),
+                        "source": "open_meteo_live",
+                        "is_fallback": False,
+                        "success": True,
+                    }
+                )
+            except (KeyError, TypeError):
+                results.append(_fallback_district(district_meta))
+    except Exception:
+        results = [_fallback_district(d) for d in MAHARASHTRA_DISTRICTS]
+
+    fallback_districts = [r for r in results if r.get("is_fallback")]
+    failed_districts = [
+        {"district": r["district"], "error": "Open-Meteo unavailable; using synthetic fallback"}
+        for r in fallback_districts
+    ]
+    all_fallback = len(fallback_districts) == len(results) and len(results) > 0
+    source = (
+        "synthetic_fallback"
+        if all_fallback
+        else ("mixed_with_fallback" if fallback_districts else "open_meteo_live")
+    )
+
+    data = {
+        "districts": results,
+        "failed_districts": failed_districts,
+        "source": source,
+        "is_fallback": all_fallback,
+        "has_fallback": bool(fallback_districts),
+    }
     _DISTRICTS_CACHE["timestamp"] = now
     _DISTRICTS_CACHE["data"] = data
+    return data
+
+
+def get_maharashtra_district_daily_tmax() -> Dict[str, Any]:
+    """Fetch 3-day daily temperature_2m_max (past_days=2, forecast_days=1) in IST for all 36 districts."""
+    now = time.time()
+    if _DAILY_TMAX_CACHE["data"] and (now - _DAILY_TMAX_CACHE["timestamp"]) < CACHE_TTL:
+        return _DAILY_TMAX_CACHE["data"]
+
+    params = {
+        "latitude": ",".join(str(d["latitude"]) for d in MAHARASHTRA_DISTRICTS),
+        "longitude": ",".join(str(d["longitude"]) for d in MAHARASHTRA_DISTRICTS),
+        "daily": "temperature_2m_max",
+        "past_days": 2,
+        "forecast_days": 1,
+        "temperature_unit": "celsius",
+        "timezone": "Asia/Kolkata",
+    }
+    url = f"{OPEN_METEO_URL}?{urlencode(params)}"
+    today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+
+    try:
+        raw = _fetch_open_meteo_json(url)
+        items = raw if isinstance(raw, list) else [raw]
+        if len(items) != len(MAHARASHTRA_DISTRICTS):
+            raise WeatherServiceError("Unexpected district count in Open-Meteo daily Tmax response.")
+
+        districts: List[Dict[str, Any]] = []
+        for district_meta, item in zip(MAHARASHTRA_DISTRICTS, items):
+            daily = item.get("daily", {})
+            dates = daily.get("time", [])
+            tmax_values = daily.get("temperature_2m_max", [])
+            daily_rows = [
+                {
+                    "date": d_str,
+                    "tmax_c": tmax_values[idx] if idx < len(tmax_values) else None,
+                }
+                for idx, d_str in enumerate(dates)
+            ]
+            districts.append(
+                {
+                    "district": district_meta["district"],
+                    "latitude": district_meta["latitude"],
+                    "longitude": district_meta["longitude"],
+                    "daily": daily_rows,
+                    "source": "open_meteo_forecast_daily",
+                    "is_fallback": False,
+                    "success": True,
+                }
+            )
+
+        data: Dict[str, Any] = {
+            "districts": districts,
+            "failed_districts": [],
+            "source": "open_meteo_forecast_daily",
+            "is_fallback": False,
+            "has_fallback": False,
+        }
+    except Exception:
+        districts = [
+            {
+                "district": d["district"],
+                "latitude": d["latitude"],
+                "longitude": d["longitude"],
+                "daily": [{"date": today_ist, "tmax_c": None}],
+                "source": "synthetic_fallback",
+                "is_fallback": True,
+                "success": False,
+            }
+            for d in MAHARASHTRA_DISTRICTS
+        ]
+        data = {
+            "districts": districts,
+            "failed_districts": [
+                {"district": d["district"], "error": "Open-Meteo daily Tmax unavailable; fallback marked"}
+                for d in MAHARASHTRA_DISTRICTS
+            ],
+            "source": "synthetic_fallback",
+            "is_fallback": True,
+            "has_fallback": True,
+        }
+
+    _DAILY_TMAX_CACHE["timestamp"] = now
+    _DAILY_TMAX_CACHE["data"] = data
     return data

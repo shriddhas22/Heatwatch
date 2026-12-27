@@ -161,7 +161,7 @@ def seed() -> None:
                 replies=likes // 3,
                 hashtags=["#Heatwave", "#Maharashtra", "#WeatherUpdate", f"#{topic.title()}"],
                 source_id=f"seed-{idx+1:03d}",
-                source_dataset="heatwave-twitter-search",
+                source_dataset="synthetic-social-demo",
                 source_version="local-seed",
                 source_files=["seed_db.py"],
                 sentiment_score=score,

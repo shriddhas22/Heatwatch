@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services.drought.feature_engineering import add_features
@@ -17,10 +17,10 @@ from app.services.rag.assistant import (
     answer as answer_climate_question,
     ask_assistant,
     provider_status,
-    configure_assistant,
     test_groq_connection,
 )
 from app.services.drought.model_comparison import ModelComparison
+from app.services.drought.district_analytics import district_analytics
 from app.services.drought.rainfall_forecast import RainfallForecast
 from app.services.prediction_service import prediction_service
 
@@ -73,13 +73,7 @@ class AssistantQueryInput(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     district: Optional[str] = None
     assessment: Optional[dict[str, Any]] = None
-    groq_api_key: Optional[str] = None
-    model: Optional[str] = None
-
-
-class AssistantConfigInput(BaseModel):
-    groq_api_key: Optional[str] = None
-    model: Optional[str] = None
+    response_mode: Literal["quick", "detailed"] = "quick"
 
 
 class ComprehensivePredictionInput(BaseModel):
@@ -188,8 +182,7 @@ def climate_assistant(request: AssistantQueryInput) -> dict[str, Any]:
         question=request.question,
         district=request.district or (request.assessment or {}).get("region_id"),
         assessment_context=request.assessment,
-        api_key_override=request.groq_api_key,
-        model_override=request.model,
+        response_mode=request.response_mode,
     )
 
 
@@ -211,13 +204,16 @@ def climate_assistant_status() -> dict[str, Any]:
 
 
 @router.post("/assistant/config")
-def update_assistant_config(request: AssistantConfigInput) -> dict[str, Any]:
-    return configure_assistant(api_key=request.groq_api_key, model=request.model)
+def update_assistant_config() -> dict[str, Any]:
+    raise HTTPException(
+        status_code=403,
+        detail="Groq credentials and model are managed exclusively via backend environment variables (.env).",
+    )
 
 
 @router.post("/assistant/test-connection")
-def test_connection(request: AssistantConfigInput) -> dict[str, Any]:
-    return test_groq_connection(api_key=request.groq_api_key)
+def test_connection() -> dict[str, Any]:
+    return test_groq_connection()
 
 
 @router.get("/sources")
@@ -312,3 +308,39 @@ def simulate_climate_shock(request: SimulationInput) -> dict[str, Any]:
         rainfall_delta_pct=request.rainfall_delta_pct,
         temp_delta_c=request.temp_delta_c,
     )
+
+
+@router.get("/analytics/overview")
+def district_analytics_overview() -> dict[str, Any]:
+    """Overview of all 36 Maharashtra districts' rainfall and model coverage."""
+    return district_analytics.get_overview()
+
+
+@router.get("/analytics/rankings")
+def district_analytics_rankings(
+    metric: str = Query("consecutive_dry_days"),
+    order: str = Query("desc"),
+    limit: int = Query(10, ge=1, le=36),
+) -> dict[str, Any]:
+    """Rank Maharashtra districts by a rainfall, dry-spell, or anomaly metric."""
+    try:
+        return district_analytics.get_rankings(metric=metric, order=order, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/analytics/compare")
+def district_analytics_compare(
+    districts: str = Query(..., min_length=1, description="Comma-separated district names or aliases"),
+) -> dict[str, Any]:
+    """Compare multiple Maharashtra districts on aligned latest observations."""
+    names = [item.strip() for item in districts.split(",") if item.strip()]
+    if not names:
+        raise HTTPException(status_code=400, detail="At least one district name is required")
+    return district_analytics.compare_districts(names)
+
+
+@router.get("/analytics/anomalies")
+def district_analytics_anomalies() -> dict[str, Any]:
+    """Return latest-date and full-period Isolation Forest and Autoencoder flag summaries."""
+    return district_analytics.get_anomaly_summary()

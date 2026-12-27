@@ -199,6 +199,9 @@ function PageShell({ active, children }: { active: string; children: React.React
             <a className="hw-tab-btn" href="/?tab=assistant">
               AI Copilot (Groq)
             </a>
+            <a className="hw-tab-btn" href="/rainfall">
+              Historical Rainfall
+            </a>
             <a className={`hw-tab-btn ${active === 'Districts' ? 'active' : ''}`} href="/districts">
               Districts (36)
             </a>

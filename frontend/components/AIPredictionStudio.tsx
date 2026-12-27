@@ -6,15 +6,12 @@ import {
   AlertTriangle,
   Bot,
   BrainCircuit,
-  Check,
-  CheckCircle2,
   ChevronRight,
   CloudRain,
   Cpu,
   Database,
   ExternalLink,
   Flame,
-  Key,
   Layers,
   MapPin,
   RefreshCw,
@@ -24,7 +21,6 @@ import {
   Sparkles,
   Thermometer,
   Wind,
-  X,
   Zap,
 } from 'lucide-react';
 
@@ -119,16 +115,17 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
   const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
   const [simulating, setSimulating] = useState<boolean>(false);
 
-  // Groq API Key & Assistant Config Modal State
-  const [groqKey, setGroqKey] = useState<string>('');
-  const [selectedModel, setSelectedModel] = useState<string>('llama-3.3-70b-versatile');
-  const [isConfigModalOpen, setIsConfigModalOpen] = useState<boolean>(false);
-  const [groqStatus, setGroqStatus] = useState<{ configured: boolean; provider: string; active_model?: string }>({
-    configured: false,
+  // Backend AI Service Status (read-only; credentials managed on backend)
+  const [aiStatus, setAiStatus] = useState<{
+    status_label: 'AI Connected' | 'Local Fallback Active' | 'AI Service Unavailable' | 'Checking AI Service';
+    provider: string;
+    active_model?: string;
+    fallback_active?: boolean;
+  }>({
+    status_label: 'Checking AI Service',
     provider: 'checking...',
+    fallback_active: true,
   });
-  const [testingConnection, setTestingConnection] = useState<boolean>(false);
-  const [testResult, setTestResult] = useState<{ status: string; message: string; latency_ms?: number } | null>(null);
 
   // Chat State
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
@@ -136,32 +133,43 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
       id: 'welcome-1',
       sender: 'assistant',
       text:
-        'Welcome to the **Rainfall Anomaly Detection and Pattern Analysis Copilot**.\n\n' +
-        'I am connected directly to our **Next-Day Rainfall Forecaster (RandomForest)**, ' +
-        '**Dual-Model Anomaly Detectors (Isolation Forest & MLP Autoencoder)**, and official **IMD/NDMA RAG documents**.\n\n' +
-        'Ask me to predict rainfall, evaluate anomaly scores, test climate shocks, or generate mitigation advisories for any Maharashtra district.',
+        'Welcome to the **Rainfall & Climate Analysis Copilot**.\n\n' +
+        'I analyze **observed district rainfall patterns**, **Isolation Forest & Autoencoder anomaly diagnostics**, ' +
+        '**hypothetical climate shock scenarios**, and official **IMD/NDMA reference guidelines**.\n\n' +
+        'Ask me to explain anomaly scores, compare model agreement, examine district-level insights, or discuss evidence-grounded environmental guidance. *(Note: This assistant analyzes available observations and model outputs rather than providing verified future rainfall predictions.)*',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       generator: 'system-grounded-assistant',
     },
   ]);
   const [chatInput, setChatInput] = useState<string>('');
   const [chatLoading, setChatLoading] = useState<boolean>(false);
+  const [responseMode, setResponseMode] = useState<'quick' | 'detailed'>('quick');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // 1. Load Districts & Initial Status
-  useEffect(() => {
-    async function loadInitial() {
-      // Load saved key from localStorage if present
-      const savedKey = localStorage.getItem('heatwatch_groq_key') || '';
-      if (savedKey) {
-        setGroqKey(savedKey);
-        void fetch(`${API}/api/drought/assistant/config`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ groq_api_key: savedKey }),
+  const refreshAiStatus = async () => {
+    try {
+      const res = await fetch(`${API}/api/drought/assistant/status`);
+      if (res.ok) {
+        const data = await res.json();
+        setAiStatus({
+          status_label: data.status_label || (data.connected ? 'AI Connected' : 'Local Fallback Active'),
+          provider: data.provider || 'deterministic-ml-rag',
+          active_model: data.active_model,
+          fallback_active: Boolean(data.fallback_active ?? true),
         });
       }
+    } catch {
+      setAiStatus({
+        status_label: 'AI Service Unavailable',
+        provider: 'unavailable',
+        fallback_active: true,
+      });
+    }
+  };
 
+  // 1. Load Districts & Initial Backend AI Status
+  useEffect(() => {
+    async function loadInitial() {
       try {
         const [distRes, statusRes] = await Promise.allSettled([
           fetch(`${API}/api/drought/predictions/districts`).then((r) => r.json()),
@@ -173,16 +181,26 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
         }
 
         if (statusRes.status === 'fulfilled') {
-          setGroqStatus({
-            configured: statusRes.value?.groq_configured || Boolean(savedKey),
+          setAiStatus({
+            status_label: statusRes.value?.status_label || (statusRes.value?.connected ? 'AI Connected' : 'Local Fallback Active'),
             provider: statusRes.value?.provider || 'deterministic-ml-rag',
-            active_model: statusRes.value?.active_model || 'llama-3.3-70b-versatile',
+            active_model: statusRes.value?.active_model,
+            fallback_active: Boolean(statusRes.value?.fallback_active ?? true),
           });
-          if (statusRes.value?.active_model) {
-            setSelectedModel(statusRes.value.active_model);
-          }
+        } else {
+          setAiStatus({
+            status_label: 'AI Service Unavailable',
+            provider: 'unavailable',
+            fallback_active: true,
+          });
         }
-      } catch {}
+      } catch {
+        setAiStatus({
+          status_label: 'AI Service Unavailable',
+          provider: 'unavailable',
+          fallback_active: true,
+        });
+      }
     }
     void loadInitial();
   }, []);
@@ -235,48 +253,7 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
     }
   };
 
-  // 4. Test Groq Connection
-  const handleTestConnection = async () => {
-    setTestingConnection(true);
-    setTestResult(null);
-    try {
-      const res = await fetch(`${API}/api/drought/assistant/test-connection`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ groq_api_key: groqKey }),
-      });
-      const data = await res.json();
-      setTestResult(data);
-    } catch (e: any) {
-      setTestResult({ status: 'error', message: e?.message || 'Connection test failed.' });
-    } finally {
-      setTestingConnection(false);
-    }
-  };
-
-  // 5. Save Groq Configuration
-  const handleSaveConfig = async () => {
-    localStorage.setItem('heatwatch_groq_key', groqKey);
-    try {
-      const res = await fetch(`${API}/api/drought/assistant/config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ groq_api_key: groqKey, model: selectedModel }),
-      });
-      if (res.ok) {
-        setGroqStatus({
-          configured: Boolean(groqKey),
-          provider: groqKey ? 'groq' : 'deterministic-ml-rag',
-          active_model: selectedModel,
-        });
-        setIsConfigModalOpen(false);
-      }
-    } catch (e) {
-      console.error('Config save error:', e);
-    }
-  };
-
-  // 6. Handle Chat Submission
+  // 4. Handle Chat Submission (credentials managed exclusively by backend)
   const handleSendMessage = async (customPrompt?: string) => {
     const prompt = (customPrompt || chatInput).trim();
     if (!prompt || chatLoading) return;
@@ -299,13 +276,13 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
         body: JSON.stringify({
           question: prompt,
           district: selectedDistrict,
-          groq_api_key: groqKey || undefined,
-          model: selectedModel,
+          response_mode: responseMode,
         }),
       });
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      void refreshAiStatus();
 
       const assistantMsg: ChatMessage = {
         id: `ast-${Date.now()}`,
@@ -353,25 +330,20 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
               </span>
             </div>
             <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#94a3b8' }}>
-              Next-day rainfall regressions, Autoencoder neural reconstruction, Isolation Forest outlier scores, and Groq LLM reasoning.
+              Observed rainfall pattern analysis, Autoencoder reconstruction, Isolation Forest outlier scores, and RAG diagnostics.
             </p>
           </div>
         </div>
 
         <div className="ai-header-actions">
-          <button
-            className={`groq-status-badge ${groqStatus.configured ? '' : 'unconfigured'}`}
-            onClick={() => setIsConfigModalOpen(true)}
-            title="Configure Groq API Key and Model"
+          <span
+            className={`groq-status-badge ${aiStatus.status_label === 'AI Connected' ? '' : 'unconfigured'}`}
+            title="AI service status (configured on backend)"
+            style={{ cursor: 'default' }}
           >
             <Zap size={14} />
-            {groqStatus.configured ? (
-              <span>Groq LLM: {groqStatus.active_model || selectedModel}</span>
-            ) : (
-              <span>⚡ Setup Groq API Key</span>
-            )}
-            <Key size={12} style={{ opacity: 0.7 }} />
-          </button>
+            <span>{aiStatus.status_label}</span>
+          </span>
 
           <button
             className="hw-btn hw-btn-secondary"
@@ -661,54 +633,100 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
                 style={{ width: '100%', marginTop: '12px', fontSize: '12px' }}
                 onClick={() =>
                   handleSendMessage(
-                    `Analyze the simulated shock in ${selectedDistrict}: ${simParams.dry_days_delta} extra dry days with ${simParams.rainfall_delta_pct}% rainfall deficit. What mitigation protocols should be triggered?`
+                    `Analyze the simulated climate shock scenario in ${selectedDistrict}: ${simParams.dry_days_delta} extra dry days with ${simParams.rainfall_delta_pct}% rainfall deficit. What environmental guidance applies?`
                   )
                 }
               >
-                <Bot size={14} /> Ask AI Copilot to Prescribe Mitigation Protocol
+                <Bot size={14} /> Ask Analysis Copilot to Explain Mitigation Options
               </button>
             </div>
           )}
         </div>
 
-        {/* Right Column: AI Agentic Copilot Chat */}
+        {/* Right Column: Analytical Copilot Chat */}
         <div className="copilot-chat-box">
           <div className="copilot-chat-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Bot size={20} color="#38bdf8" />
               <div>
-                <strong style={{ fontSize: '14px' }}>Predictive Climate AI Copilot</strong>
+                <strong style={{ fontSize: '14px' }}>Rainfall &amp; Climate Analysis Copilot</strong>
                 <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                  Model: {groqStatus.configured ? (groqStatus.active_model || selectedModel) : 'Local RAG + ML Engine'}
+                  {aiStatus.status_label}{aiStatus.active_model && aiStatus.status_label === 'AI Connected' ? ` · ${aiStatus.active_model}` : ''}
                 </div>
               </div>
             </div>
-            <button
-              onClick={() => setIsConfigModalOpen(true)}
+            <span
               style={{
-                background: 'rgba(255, 255, 255, 0.1)',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                color: '#fff',
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.16)',
+                color: '#cbd5e1',
                 padding: '4px 10px',
                 borderRadius: '6px',
                 fontSize: '11px',
-                cursor: 'pointer',
               }}
             >
-              Key Settings
-            </button>
+              {aiStatus.status_label}
+            </span>
           </div>
 
-          {/* Quick Prompts */}
+          {/* Quick Prompts & Response Mode Selector */}
           <div style={{ padding: '10px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-            <small style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Suggested Questions:</small>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <small style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Suggested Questions:</small>
+              <div
+                role="group"
+                aria-label="Response detail mode"
+                style={{
+                  display: 'inline-flex',
+                  background: '#e2e8f0',
+                  padding: '2px',
+                  borderRadius: '7px',
+                  gap: '2px',
+                }}
+              >
+                <button
+                  type="button"
+                  aria-pressed={responseMode === 'quick'}
+                  onClick={() => setResponseMode('quick')}
+                  style={{
+                    cursor: 'pointer',
+                    padding: '3px 9px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    borderRadius: '5px',
+                    border: 'none',
+                    background: responseMode === 'quick' ? '#0f172a' : 'transparent',
+                    color: responseMode === 'quick' ? '#ffffff' : '#334155',
+                  }}
+                >
+                  Quick Analysis
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={responseMode === 'detailed'}
+                  onClick={() => setResponseMode('detailed')}
+                  style={{
+                    cursor: 'pointer',
+                    padding: '3px 9px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    borderRadius: '5px',
+                    border: 'none',
+                    background: responseMode === 'detailed' ? '#0f172a' : 'transparent',
+                    color: responseMode === 'detailed' ? '#ffffff' : '#334155',
+                  }}
+                >
+                  Detailed Analysis
+                </button>
+              </div>
+            </div>
             <div className="hw-chip-list" style={{ margin: '6px 0 0' }}>
               {[
-                `🔮 Forecast ${selectedDistrict} Rainfall`,
-                `⚠️ Anomaly Diagnostics for ${selectedDistrict}`,
-                '🌾 Marathwada Cotton Crop Advisory',
+                `📊 Analyze ${selectedDistrict} Rainfall Patterns`,
+                `⚠️ Explain ${selectedDistrict} Anomaly Scores`,
+                `🔍 Compare IF vs Autoencoder in ${selectedDistrict}`,
+                `🧪 Climate Scenario Analysis for ${selectedDistrict}`,
                 '📋 IMD Agricultural Drought Trigger Criteria',
-                '🚨 NDMA Heatwave Red Alert Protocol',
               ].map((q) => (
                 <button key={q} className="hw-chip" onClick={() => void handleSendMessage(q)}>
                   {q}
@@ -765,7 +783,7 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
             {chatLoading && (
               <div className="chat-bubble assistant" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#64748b' }}>
                 <RefreshCw size={14} className="animate-spin" />
-                <span>Synthesizing ML predictions & official guidelines via Groq LLM...</span>
+                <span>Analyzing district observations, anomaly diagnostics &amp; official guidelines...</span>
               </div>
             )}
             <div ref={messagesEndRef} />
@@ -780,7 +798,7 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void handleSendMessage();
               }}
-              placeholder={`Ask anything about ${selectedDistrict} or climate predictions...`}
+              placeholder={`Ask about ${selectedDistrict} rainfall patterns, anomalies, or scenarios...`}
               disabled={chatLoading}
               style={{ fontSize: '13px' }}
             />
@@ -795,105 +813,6 @@ export default function AIPredictionStudio({ initialDistrict = 'Pune' }: { initi
           </div>
         </div>
       </div>
-
-      {/* 5. Groq API Key Configuration Modal */}
-      {isConfigModalOpen && (
-        <div className="hw-modal-overlay">
-          <div className="hw-modal-card">
-            <div className="hw-modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Zap size={20} color="#38bdf8" />
-                <strong style={{ fontSize: '16px' }}>Configure Groq AI Inference</strong>
-              </div>
-              <button
-                onClick={() => setIsConfigModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="hw-modal-body">
-              <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 16px' }}>
-                Enter your Groq API key to unlock blazing-fast reasoning (~500 tokens/sec) grounded in our ML models and RAG knowledge base.
-              </p>
-
-              <div className="hw-form-group">
-                <label style={{ fontSize: '13px', fontWeight: 700, display: 'block', marginBottom: '6px' }}>
-                  Groq API Key:
-                </label>
-                <input
-                  type="password"
-                  className="hw-input"
-                  value={groqKey}
-                  onChange={(e) => setGroqKey(e.target.value)}
-                  placeholder="gsk_..."
-                  style={{ fontFamily: 'DM Mono', fontSize: '13px' }}
-                />
-                <small style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', display: 'block' }}>
-                  Don't have a key? Get one instantly for free at{' '}
-                  <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" style={{ color: '#0d9488', textDecoration: 'underline' }}>
-                    console.groq.com/keys
-                  </a>
-                </small>
-              </div>
-
-              <div className="hw-form-group" style={{ marginTop: '14px' }}>
-                <label style={{ fontSize: '13px', fontWeight: 700, display: 'block', marginBottom: '6px' }}>
-                  LLM Model Selection:
-                </label>
-                <select
-                  className="hw-select"
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  style={{ width: '100%' }}
-                >
-                  <option value="llama-3.3-70b-versatile">LLaMA 3.3 70B Versatile (Recommended - High Reasoning)</option>
-                  <option value="llama-3.1-8b-instant">LLaMA 3.1 8B Instant (Ultra-Fast ~800 tok/s)</option>
-                  <option value="mixtral-8x7b-32768">Mixtral 8x7B 32k (Extended Context)</option>
-                </select>
-              </div>
-
-              {/* Connection Test Result */}
-              {testResult && (
-                <div
-                  style={{
-                    marginTop: '16px',
-                    padding: '10px 14px',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    background: testResult.status === 'connected' ? '#ecfdf5' : '#fef2f2',
-                    border: `1px solid ${testResult.status === 'connected' ? '#a7f3d0' : '#fecaca'}`,
-                    color: testResult.status === 'connected' ? '#065f46' : '#991b1b',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  {testResult.status === 'connected' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-                  <span>
-                    {testResult.message}{' '}
-                    {testResult.latency_ms ? `(${testResult.latency_ms} ms roundtrip)` : ''}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="hw-modal-footer">
-              <button
-                className="hw-btn hw-btn-secondary"
-                onClick={handleTestConnection}
-                disabled={testingConnection || !groqKey.trim()}
-              >
-                {testingConnection ? 'Testing...' : 'Test Connection'}
-              </button>
-              <button className="hw-btn hw-btn-primary" onClick={handleSaveConfig}>
-                <Check size={14} /> Save Configuration
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

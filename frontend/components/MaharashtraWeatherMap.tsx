@@ -16,11 +16,17 @@ type WeatherLocation = {
   humidity: number;
   wind_speed: number;
   pressure: number;
+  source?: string;
+  is_fallback?: boolean;
+  success?: boolean;
 };
 
 type WeatherResponse = {
   locations: WeatherLocation[];
   failed_locations: { name: string; error: string }[];
+  source?: string;
+  is_fallback?: boolean;
+  has_fallback?: boolean;
 };
 
 type LoadStatus = 'loading' | 'ready' | 'empty' | 'error';
@@ -46,6 +52,7 @@ function createWeatherPopup(location: WeatherLocation) {
     ['Humidity', `${location.humidity}%`],
     ['Wind', `${location.wind_speed.toFixed(1)} km/h`],
     ['Updated', `${location.timestamp.replace('T', ' ')} IST`],
+    ['Source', location.is_fallback ? 'Synthetic fallback (Open-Meteo unavailable)' : 'Open-Meteo live model'],
   ];
 
   values.forEach(([label, value]) => {

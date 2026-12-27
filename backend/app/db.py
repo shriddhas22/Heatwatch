@@ -60,3 +60,11 @@ def init_db():
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_social_posts_source_id "
             "ON social_posts (source_id) WHERE source_id IS NOT NULL"
         )
+        advisory_columns = {
+            row["name"]
+            for row in connection.exec_driver_sql("PRAGMA table_info(advisories)").mappings()
+        }
+        if "structured_report" not in advisory_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE advisories ADD COLUMN structured_report JSON"
+            )

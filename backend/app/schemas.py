@@ -101,6 +101,7 @@ class AdvisoryGenerateRequest(BaseModel):
     language: str = "en"  # en, hi, mr
     reading_level: Optional[str] = "normal"  # normal, simple
     severity: str  # Low, Moderate, High, Severe
+    advisory_type: str = "heatwave"  # heatwave or rainfall
 
 
 class AdvisoryResponse(BaseModel):
@@ -115,6 +116,7 @@ class AdvisoryResponse(BaseModel):
     full_text: str
     sms_variant: Optional[str]
     social_variant: Optional[str]
+    structured_report: Optional[Dict[str, Any]] = None
     
     class Config:
         from_attributes = True

@@ -129,31 +129,33 @@ class PredictionService:
         custom_features: Optional[dict[str, float]] = None,
     ) -> dict[str, Any]:
         """Run both Isolation Forest & Autoencoder on observation or custom feature vector."""
-        if custom_features:
-            vector = np.array([[
-                float(custom_features.get("rainfall_mm", 0.0)),
-                float(custom_features.get("rainfall_7d_mm", 0.0)),
-                float(custom_features.get("rainfall_14d_mm", 0.0)),
-                float(custom_features.get("rainfall_30d_mm", 0.0)),
-                float(custom_features.get("consecutive_dry_days", 0.0)),
-                float(custom_features.get("annual_rainfall_anomaly_mm", 0.0)),
-            ]])
-            feature_dict = custom_features
+        def _to_float(val: Any) -> float:
+            if val is None:
+                return float("nan")
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                return float("nan")
+
+        if custom_features is not None:
+            vector = np.array([[_to_float(custom_features.get(feat)) for feat in ANOMALY_FEATURES]], dtype=np.float64)
+            feature_dict = {feat: float(vector[0][i]) if np.isfinite(vector[0][i]) else None for i, feat in enumerate(ANOMALY_FEATURES)}
         elif district:
             latest = self.get_latest_observation(district)
             if not latest:
                 return {"status": "no_data_for_district", "district": district}
-            vector = np.array([[
-                float(latest.get("rainfall_mm") or 0.0),
-                float(latest.get("rainfall_7d_mm") or 0.0),
-                float(latest.get("rainfall_14d_mm") or 0.0),
-                float(latest.get("rainfall_30d_mm") or 0.0),
-                float(latest.get("consecutive_dry_days") or 0.0),
-                float(latest.get("annual_rainfall_anomaly_mm") or 0.0),
-            ]])
-            feature_dict = {feat: float(vector[0][i]) for i, feat in enumerate(ANOMALY_FEATURES)}
+            vector = np.array([[_to_float(latest.get(feat)) for feat in ANOMALY_FEATURES]], dtype=np.float64)
+            feature_dict = {feat: float(vector[0][i]) if np.isfinite(vector[0][i]) else None for i, feat in enumerate(ANOMALY_FEATURES)}
         else:
             return {"status": "error", "message": "Must provide district or custom_features"}
+
+        if not np.isfinite(vector).all():
+            return {
+                "status": "insufficient_history",
+                "district": district or "Custom Simulation",
+                "features_used": feature_dict,
+                "message": "All six finite rainfall features are required; missing baseline/history values are not zero-filled.",
+            }
 
         iso_score = 0.0
         iso_anomaly = False
@@ -163,23 +165,23 @@ class PredictionService:
 
         ae_score = 0.0
         ae_anomaly = False
-        ae_thresh = 0.138
+        ae_thresh = 0.1063
         if self._autoencoder:
             ae_res = self._autoencoder.score(vector)[0]
             ae_score = float(ae_res["anomaly_score"])
             ae_anomaly = bool(ae_res["is_anomaly"])
-            ae_thresh = float(self._autoencoder.threshold or 0.138)
+            ae_thresh = float(self._autoencoder.threshold if self._autoencoder.threshold is not None else 0.1063)
 
-        # Consensus diagnosis
+        # Consensus diagnosis (unsupervised statistical signal, not confirmed drought)
         if iso_anomaly and ae_anomaly:
-            consensus = "Confirmed Dual-Model Anomaly"
+            consensus = "Dual-Model Anomaly Signal (Both Unsupervised Models Flagged)"
             consensus_level = "Severe"
         elif iso_anomaly or ae_anomaly:
             flagged_model = "Isolation Forest" if iso_anomaly else "Autoencoder"
-            consensus = f"Single-Model Anomaly ({flagged_model})"
+            consensus = f"Single-Model Anomaly Signal ({flagged_model})"
             consensus_level = "Watch"
         else:
-            consensus = "Normal Variation (Within Climatological Envelope)"
+            consensus = "Within Training-Window Baseline (No Unsupervised Anomaly Flag)"
             consensus_level = "Normal"
 
         return {
@@ -257,6 +259,9 @@ class PredictionService:
             "wind_speed": 11.2,
             "pressure": 1010.5,
             "category": "Watch",
+            "source": "synthetic_fallback",
+            "is_fallback": True,
+            "success": False,
         }
 
     def comprehensive_district_intelligence(self, district: str) -> dict[str, Any]:
@@ -281,10 +286,11 @@ class PredictionService:
         elif anomaly_diag.get("consensus", {}).get("any_anomaly"):
             risk_score += 15
 
-        if weather.get("temperature", 30) >= 40.0:
-            risk_score += 15
-        elif weather.get("temperature", 30) >= 37.0:
-            risk_score += 10
+        if not weather.get("is_fallback"):
+            if weather.get("temperature", 30) >= 40.0:
+                risk_score += 15
+            elif weather.get("temperature", 30) >= 37.0:
+                risk_score += 10
 
         risk_score = min(100, max(5, risk_score))
 

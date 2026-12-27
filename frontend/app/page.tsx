@@ -144,6 +144,40 @@ type StationObservation = {
   is_anomaly: boolean;
 };
 
+type StructuredAdvisoryReport = {
+  title_and_reference: string;
+  advisory_type: string;
+  target_region_and_stakeholder: string;
+  severity_and_validity: string;
+  situation_overview: string;
+  supporting_observations: string;
+  relevant_evidence: string;
+  potential_implications: string;
+  recommended_actions: string;
+  data_sources_and_limitations: string;
+  data_freshness?: {
+    status: 'fresh' | 'stale' | 'missing' | string;
+    observation_date?: string | null;
+    age_days?: number | null;
+    max_age_days?: number;
+    generated_at?: string;
+  };
+};
+
+function getAdvisoryFreshnessBadge(advisory: Advisory | null | undefined) {
+  const status = advisory?.structured_report?.data_freshness?.status;
+  if (status === 'fresh') {
+    return { label: 'Fresh — Operational', bg: '#dcfce7', color: '#166534', border: '#86efac', isFresh: true };
+  }
+  if (status === 'stale') {
+    return { label: 'Stale — Historical Only', bg: '#fef3c7', color: '#92400e', border: '#fcd34d', isFresh: false };
+  }
+  if (status === 'missing') {
+    return { label: 'Missing — Insufficient Current Data', bg: '#fee2e2', color: '#991b1b', border: '#fca5a5', isFresh: false };
+  }
+  return { label: 'Unknown — Freshness Not Verified', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1', isFresh: false };
+}
+
 type Advisory = {
   id: number;
   timestamp: string;
@@ -156,6 +190,7 @@ type Advisory = {
   sms_variant?: string;
   social_variant?: string;
   actions: string;
+  structured_report?: StructuredAdvisoryReport;
 };
 
 type LiveStreamReading = {
@@ -186,6 +221,8 @@ type DistrictWeather = {
   wind_speed: number;
   pressure: number;
   category: string;
+  is_fallback?: boolean;
+  source?: string;
 };
 
 export default function OperationsDashboard() {
@@ -214,7 +251,7 @@ export default function OperationsDashboard() {
   const [selectedModel, setSelectedModel] = useState('either');
   const [anomalyOnly, setAnomalyOnly] = useState(true);
   const [selectedPoint, setSelectedPoint] = useState<TimelinePoint | null>(null);
-  
+
   // Forecasts & stations
   const [forecasts, setForecasts] = useState<ForecastItem[]>([]);
   const [rainfallForecast, setRainfallForecast] = useState<RainForecastResponse | null>(null);
@@ -222,16 +259,18 @@ export default function OperationsDashboard() {
   const [stations, setStations] = useState<Station[]>([]);
   const [stationObs, setStationObs] = useState<StationObservation[]>([]);
   const [stationQuery, setStationQuery] = useState('');
-  
+
   // Advisories
   const [advisories, setAdvisories] = useState<Advisory[]>([]);
   const [advisoryForm, setAdvisoryForm] = useState({
-    region: 'Northwest India',
+    region: 'Pune',
     target_stakeholder: 'Farmers',
     language: 'en',
-    severity: 'High',
+    severity: 'Moderate',
+    advisory_type: 'heatwave',
   });
   const [generatedAdvisory, setGeneratedAdvisory] = useState<Advisory | null>(null);
+  const [expandedAdvisoryReport, setExpandedAdvisoryReport] = useState(false);
   const [advisoryLoading, setAdvisoryLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
 
@@ -362,7 +401,7 @@ export default function OperationsDashboard() {
         setOverview(summaryRes);
         setTimeline(chartRes.timeline || []);
         setObservations(obsRes.observations || []);
-      } catch {}
+      } catch { }
     }
     void loadModelData();
   }, [selectedRegion, selectedModel, anomalyOnly]);
@@ -376,7 +415,7 @@ export default function OperationsDashboard() {
         if (res.ok) {
           setRainfallForecast(await res.json());
         }
-      } catch {}
+      } catch { }
     }
     void loadRainfallForecast();
   }, [forecastRegion]);
@@ -425,6 +464,9 @@ export default function OperationsDashboard() {
         setGeneratedAdvisory(created);
         setAdvisories((prev) => [created, ...prev]);
         setActionMessage('Advisory draft generated successfully!');
+      } else {
+        const err = await response.json().catch(() => ({}));
+        setActionMessage(err.detail || 'Failed to generate advisory.');
       }
     } catch {
       setActionMessage('Failed to generate advisory.');
@@ -451,6 +493,9 @@ export default function OperationsDashboard() {
         setGeneratedAdvisory(updated);
         setAdvisories((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
         setActionMessage(`Advisory #${updated.id} successfully marked as ${action}!`);
+      } else {
+        const err = await response.json().catch(() => ({}));
+        setActionMessage(err.detail || 'Action could not be dispatched.');
       }
     } catch {
       setActionMessage('Action could not be dispatched.');
@@ -559,11 +604,11 @@ export default function OperationsDashboard() {
             <button
               className="groq-status-badge"
               onClick={() => setActiveTab('assistant')}
-              title="Open AI Prediction Copilot"
+              title="Open Rainfall & Climate Analysis Copilot"
               style={{ textDecoration: 'none', border: '1px solid rgba(13, 148, 136, 0.4)' }}
             >
               <Zap size={13} color="#38bdf8" />
-              <span>AI Predictions (Groq)</span>
+              <span>Climate Analysis Copilot</span>
             </button>
             <div className="hw-user-pill">
               <span className="hw-role-badge">Meteorologist</span>
@@ -594,8 +639,8 @@ export default function OperationsDashboard() {
               onClick={() => setActiveTab('assistant')}
               style={{ position: 'relative', fontWeight: activeTab === 'assistant' ? 800 : 600 }}
             >
-              <BrainCircuit size={15} color="#38bdf8" /> AI Prediction Copilot
-              <span className="pred-badge alert" style={{ fontSize: '9px', padding: '1px 5px', marginLeft: '6px' }}>GROQ + ML</span>
+              <BrainCircuit size={15} color="#38bdf8" /> Rainfall &amp; Climate Analysis Copilot
+              <span className="pred-badge alert" style={{ fontSize: '9px', padding: '1px 5px', marginLeft: '6px' }}>RAG + ML</span>
             </button>
             <button
               className={`hw-tab-btn ${activeTab === 'maps' ? 'active' : ''}`}
@@ -629,6 +674,9 @@ export default function OperationsDashboard() {
             </button>
 
             <span className="hw-nav-divider" />
+            <a className="hw-sublink" href="/rainfall">
+              Historical Rainfall <ArrowUpRight size={11} />
+            </a>
             <a className="hw-sublink" href="/districts">
               Districts (36) <ArrowUpRight size={11} />
             </a>
@@ -666,9 +714,9 @@ export default function OperationsDashboard() {
                 </div>
                 <div className="hw-hero-stat-card">
                   <strong style={{ color: '#f59e0b' }}>
-                    {districtWeather.filter((d) => d.category === 'Very Hot' || d.category === 'Hot').length}
+                    {districtWeather.filter((d) => !d.is_fallback && (d.category === 'Very Hot' || d.category === 'Hot')).length}
                   </strong>
-                  <small>Hot Districts</small>
+                  <small>Hot Districts (Live)</small>
                 </div>
                 <div className="hw-hero-stat-card">
                   <strong style={{ color: '#10b981' }}>{overview?.rows || 972}</strong>
@@ -682,25 +730,30 @@ export default function OperationsDashboard() {
               <div className="hw-kpi-card">
                 <div className="hw-kpi-header">
                   <span className="hw-kpi-icon teal"><Thermometer size={18} /></span>
-                  <span className="hw-kpi-trend" style={{ color: '#0d9488' }}>Open-Meteo</span>
+                  <span className="hw-kpi-trend" style={{ color: '#0d9488' }}>Open-Meteo Live</span>
                 </div>
                 <div className="hw-kpi-value">
-                  {districtWeather.length ? `${Math.max(...districtWeather.map((d) => d.temperature)).toFixed(1)}°C` : '36.8°C'}
+                  {(() => {
+                    const liveDistricts = districtWeather.filter((d) => !d.is_fallback);
+                    return liveDistricts.length
+                      ? `${Math.max(...liveDistricts.map((d) => d.temperature)).toFixed(1)}°C`
+                      : 'Unavailable';
+                  })()}
                 </div>
                 <div className="hw-kpi-label">Peak Observed Temperature</div>
-                <div className="hw-kpi-note">Across Maharashtra district stations</div>
+                <div className="hw-kpi-note">Live Maharashtra district readings (fallback excluded)</div>
               </div>
 
               <div className="hw-kpi-card">
                 <div className="hw-kpi-header">
                   <span className="hw-kpi-icon amber"><Flame size={18} /></span>
-                  <span className="hw-kpi-trend" style={{ color: '#d97706' }}>IMD Criteria</span>
+                  <span className="hw-kpi-trend" style={{ color: '#64748b' }}>Demo (synthetic-v1)</span>
                 </div>
                 <div className="hw-kpi-value">
-                  {forecasts.filter((f) => f.severity_class.includes('Heat')).length || 7}
+                  {forecasts.filter((f) => f.severity_class.includes('Heat')).length}
                 </div>
-                <div className="hw-kpi-label">Active Regional Heat Alerts</div>
-                <div className="hw-kpi-note">Northwest & Central meteorological regions</div>
+                <div className="hw-kpi-label">Demo Regional Heat Alerts</div>
+                <div className="hw-kpi-note">Seeded synthetic scenario (not live IMD alerts)</div>
               </div>
 
               <div className="hw-kpi-card">
@@ -730,8 +783,8 @@ export default function OperationsDashboard() {
                 <div className="hw-card-title">
                   <ShieldAlert size={20} color="#0d9488" />
                   <div>
-                    <h2>7-Day Regional Heatwave Early Warning Outlook</h2>
-                    <small>Ensemble temperature mean, departure from normal, and heatwave probability</small>
+                    <h2>7-Day Regional Heatwave Outlook (Synthetic Demo · synthetic-v1)</h2>
+                    <small>Seeded demonstration scenario (not live Open-Meteo or official IMD forecast)</small>
                   </div>
                 </div>
                 <button className="hw-btn hw-btn-secondary" onClick={() => setActiveTab('advisory')}>
@@ -752,13 +805,12 @@ export default function OperationsDashboard() {
                       <div className="hw-forecast-head">
                         <span className="hw-forecast-region">{f.region}</span>
                         <span
-                          className={`hw-severity-badge ${
-                            isSevere
+                          className={`hw-severity-badge ${isSevere
                               ? 'severe-heatwave'
                               : isAlert
-                              ? 'heat-alert'
-                              : 'normal'
-                          }`}
+                                ? 'heat-alert'
+                                : 'normal'
+                            }`}
                         >
                           {f.severity_class}
                         </span>
@@ -806,14 +858,14 @@ export default function OperationsDashboard() {
                     <div className="hw-card-title">
                       <BrainCircuit size={20} color="#38bdf8" />
                       <div>
-                        <h2>AI Prediction & Copilot Spotlight</h2>
-                        <small>Groq LLaMA 3.3 70B · RandomForest Forecaster · Autoencoder</small>
+                        <h2>Rainfall &amp; Climate Analysis Copilot</h2>
+                        <small>Observed Rainfall Analysis · Anomaly Diagnostics · IMD/NDMA RAG</small>
                       </div>
                     </div>
                   </div>
 
                   <p style={{ fontSize: '13px', color: '#64748b', marginTop: 0 }}>
-                    Autonomous predictive telemetry evaluating next-day rainfall, dual anomaly consensus, and climate shock simulations.
+                    Analytical assistant for explaining observed rainfall patterns, dual-model anomaly consensus, and hypothetical climate shock scenarios.
                   </p>
 
                   {/* Prediction Highlights Mini Grid */}
@@ -838,9 +890,9 @@ export default function OperationsDashboard() {
                   {/* Clickable Quick Prompts */}
                   <div className="hw-chip-list" style={{ margin: '8px 0 12px' }}>
                     {[
-                      `🔮 Forecast ${forecastRegion || 'Pune'} Rainfall`,
-                      '⚠️ Check Solapur Anomaly Score',
-                      '🌾 Marathwada Crop Advisory',
+                      `📊 Analyze ${forecastRegion || 'Pune'} Rainfall Patterns`,
+                      '⚠️ Explain Solapur Anomaly Scores',
+                      '🌾 Marathwada Crop Guidance',
                       '📋 IMD Agricultural Drought Criteria',
                     ].map((q) => (
                       <button
@@ -947,15 +999,14 @@ export default function OperationsDashboard() {
                         border: '1px solid #e2e8f0',
                         borderRadius: '8px',
                         padding: '12px',
-                        borderLeft: `4px solid ${
-                          d.category === 'Very Hot'
+                        borderLeft: `4px solid ${d.category === 'Very Hot'
                             ? '#d9584f'
                             : d.category === 'Hot'
-                            ? '#e69538'
-                            : d.category === 'Moderate'
-                            ? '#4f9b78'
-                            : '#4e7bb0'
-                        }`,
+                              ? '#e69538'
+                              : d.category === 'Moderate'
+                                ? '#4f9b78'
+                                : '#4e7bb0'
+                          }`,
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -1332,17 +1383,37 @@ export default function OperationsDashboard() {
                   </h3>
 
                   <div className="hw-form-group">
-                    <label>Target Region</label>
+                    <label>Advisory Domain</label>
+                    <select
+                      className="hw-select"
+                      value={advisoryForm.advisory_type}
+                      onChange={(e) => setAdvisoryForm({ ...advisoryForm, advisory_type: e.target.value })}
+                    >
+                      <option value="heatwave">Heatwave Screening Advisory</option>
+                      <option value="rainfall">Rainfall Anomaly Advisory</option>
+                    </select>
+                  </div>
+
+                  <div className="hw-form-group">
+                    <label>Target Region (36 Maharashtra Districts)</label>
                     <select
                       className="hw-select"
                       value={advisoryForm.region}
                       onChange={(e) => setAdvisoryForm({ ...advisoryForm, region: e.target.value })}
                     >
-                      <option value="Northwest India">Northwest India</option>
-                      <option value="West & Central">West & Central</option>
-                      <option value="East & Northeast">East & Northeast</option>
-                      <option value="South Peninsular">South Peninsular</option>
-                      <option value="Himalayas">Himalayas</option>
+                      {[
+                        'Ahmednagar', 'Akola', 'Amaravati', 'Beed', 'Bhandara', 'Buldhana',
+                        'Chandrapur', 'Chhatrapati Sambhajinagar', 'Dharashiv', 'Dhule',
+                        'Gadchiroli', 'Gondiya', 'Hingoli', 'Jalgaon', 'Jalna', 'Kolhapur',
+                        'Latur', 'Mumbai City', 'Mumbai Suburban', 'Nagpur', 'Nanded',
+                        'Nandurbar', 'Nashik', 'Palghar', 'Parbhani', 'Pune', 'Raigad',
+                        'Ratnagiri', 'Sangli', 'Satara', 'Sindhudurg', 'Solapur', 'Thane',
+                        'Wardha', 'Washim', 'Yavatmal',
+                      ].map((dist) => (
+                        <option key={dist} value={dist}>
+                          {dist} (Maharashtra)
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1410,7 +1481,27 @@ export default function OperationsDashboard() {
                             Language: {generatedAdvisory.language.toUpperCase()} · Severity: {generatedAdvisory.severity}
                           </div>
                         </div>
-                        <span className={`hw-status-tag ${generatedAdvisory.status}`}>{generatedAdvisory.status}</span>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          {(() => {
+                            const badge = getAdvisoryFreshnessBadge(generatedAdvisory);
+                            return (
+                              <span
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  padding: '3px 8px',
+                                  borderRadius: '999px',
+                                  background: badge.bg,
+                                  color: badge.color,
+                                  border: `1px solid ${badge.border}`,
+                                }}
+                              >
+                                {badge.label}
+                              </span>
+                            );
+                          })()}
+                          <span className={`hw-status-tag ${generatedAdvisory.status}`}>{generatedAdvisory.status}</span>
+                        </div>
                       </div>
 
                       <div className="hw-preview-text">
@@ -1428,11 +1519,83 @@ export default function OperationsDashboard() {
                         <span>{generatedAdvisory.social_variant || generatedAdvisory.full_text.slice(0, 280)}</span>
                       </div>
 
+                      <div style={{ marginTop: '12px' }}>
+                        <button
+                          type="button"
+                          className="hw-btn hw-btn-outline"
+                          style={{ width: '100%', fontSize: '12px' }}
+                          onClick={() => setExpandedAdvisoryReport((open) => !open)}
+                        >
+                          {expandedAdvisoryReport ? 'Hide Detailed Advisory Report' : 'View Detailed Advisory Report'}
+                        </button>
+                      </div>
+
+                      {expandedAdvisoryReport && (
+                        <div
+                          style={{
+                            marginTop: '12px',
+                            padding: '14px',
+                            background: '#f8fafc',
+                            border: '1px solid #cbd5e1',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            color: '#1e293b',
+                            display: 'grid',
+                            gap: '8px',
+                          }}
+                        >
+                          <div>
+                            <strong>1. Advisory Title &amp; Reference:</strong>{' '}
+                            {generatedAdvisory.structured_report?.title_and_reference ||
+                              `Environmental Advisory — Ref #ADV-${String(generatedAdvisory.id).padStart(4, '0')}`}
+                          </div>
+                          <div>
+                            <strong>2. Target Region &amp; Stakeholder:</strong>{' '}
+                            {generatedAdvisory.structured_report?.target_region_and_stakeholder ||
+                              `${generatedAdvisory.region} · ${generatedAdvisory.target_stakeholder} (${generatedAdvisory.language.toUpperCase()})`}
+                          </div>
+                          <div>
+                            <strong>3. Severity &amp; Validity Period:</strong>{' '}
+                            {generatedAdvisory.structured_report?.severity_and_validity ||
+                              `${generatedAdvisory.severity} · Issued ${new Date(generatedAdvisory.timestamp).toLocaleString()}`}
+                          </div>
+                          <div>
+                            <strong>4. Situation Overview:</strong>{' '}
+                            {generatedAdvisory.structured_report?.situation_overview || generatedAdvisory.full_text}
+                          </div>
+                          <div>
+                            <strong>5. Supporting Environmental Observations:</strong>{' '}
+                            {generatedAdvisory.structured_report?.supporting_observations ||
+                              'Archived summary record; generate a new draft to attach live district telemetry.'}
+                          </div>
+                          <div>
+                            <strong>6. Relevant Rainfall / Heatwave Evidence:</strong>{' '}
+                            {generatedAdvisory.structured_report?.relevant_evidence ||
+                              'Model-generated screening/anomaly signals are distinct from official IMD/NDMA declarations.'}
+                          </div>
+                          <div>
+                            <strong>7. Potential Implications:</strong>{' '}
+                            {generatedAdvisory.structured_report?.potential_implications ||
+                              'Monitor local conditions and stakeholder exposure.'}
+                          </div>
+                          <div>
+                            <strong>8. Stakeholder-Specific Recommended Actions:</strong>{' '}
+                            {generatedAdvisory.structured_report?.recommended_actions || generatedAdvisory.actions}
+                          </div>
+                          <div>
+                            <strong>9. Data Sources &amp; Limitations:</strong>{' '}
+                            {generatedAdvisory.structured_report?.data_sources_and_limitations ||
+                              'HeatWatch local analytical output; not an official IMD or NDMA warning.'}
+                          </div>
+                        </div>
+                      )}
+
                       {/* Workflow Buttons */}
                       <div style={{ display: 'flex', gap: '10px', marginTop: '16px' }}>
                         <button
                           className="hw-btn hw-btn-success"
                           style={{ flex: 1 }}
+                          disabled={generatedAdvisory.status !== 'Draft' && generatedAdvisory.status !== 'UnderReview'}
                           onClick={() => handleReviewAdvisory('Approved')}
                         >
                           <Check size={14} /> Approve Advisory
@@ -1440,11 +1603,33 @@ export default function OperationsDashboard() {
                         <button
                           className="hw-btn hw-btn-primary"
                           style={{ flex: 1 }}
+                          disabled={
+                            generatedAdvisory.status !== 'Approved' ||
+                            !getAdvisoryFreshnessBadge(generatedAdvisory).isFresh
+                          }
                           onClick={() => handleReviewAdvisory('Disseminated')}
                         >
                           <Send size={14} /> Disseminate to Public
                         </button>
                       </div>
+                      {generatedAdvisory.status !== 'Disseminated' &&
+                        !getAdvisoryFreshnessBadge(generatedAdvisory).isFresh && (
+                          <div
+                            style={{
+                              marginTop: '8px',
+                              fontSize: '11px',
+                              color: '#92400e',
+                              background: '#fffbeb',
+                              border: '1px solid #fde68a',
+                              borderRadius: '6px',
+                              padding: '6px 10px',
+                            }}
+                          >
+                            Public dissemination is disabled because observation freshness is not verified as{' '}
+                            <b>Fresh — Operational</b>. Historical or insufficient-data advisories may be approved for
+                            internal archival review only.
+                          </div>
+                        )}
                     </div>
                   ) : (
                     <div style={{ display: 'grid', placeItems: 'center', height: '260px', color: '#94a3b8' }}>
@@ -1458,30 +1643,49 @@ export default function OperationsDashboard() {
               <div style={{ marginTop: '28px' }}>
                 <h3 style={{ fontSize: '15px', fontWeight: 700, marginBottom: '12px' }}>Recent Advisories Archive</h3>
                 <div className="observation-table">
-                  <div className="observation-head" style={{ gridTemplateColumns: '1.2fr 1fr 1fr 1fr 100px' }}>
+                  <div className="observation-head" style={{ gridTemplateColumns: '1.1fr 0.8fr 0.7fr 0.9fr 1.3fr 100px' }}>
                     <span>Region / Stakeholder</span>
                     <span>Severity</span>
                     <span>Language</span>
                     <span>Created Date</span>
+                    <span>Freshness</span>
                     <span>Status</span>
                   </div>
-                  {advisories.map((a) => (
-                    <div
-                      className="observation-row"
-                      style={{ gridTemplateColumns: '1.2fr 1fr 1fr 1fr 100px', cursor: 'pointer' }}
-                      key={a.id}
-                      onClick={() => setGeneratedAdvisory(a)}
-                    >
-                      <span>
-                        <strong>{a.region}</strong>
-                        <small>{a.target_stakeholder}</small>
-                      </span>
-                      <span>{a.severity}</span>
-                      <span>{a.language.toUpperCase()}</span>
-                      <span>{new Date(a.timestamp).toLocaleDateString()}</span>
-                      <span className={`hw-status-tag ${a.status}`}>{a.status}</span>
-                    </div>
-                  ))}
+                  {advisories.map((a) => {
+                    const badge = getAdvisoryFreshnessBadge(a);
+                    return (
+                      <div
+                        className="observation-row"
+                        style={{ gridTemplateColumns: '1.1fr 0.8fr 0.7fr 0.9fr 1.3fr 100px', cursor: 'pointer' }}
+                        key={a.id}
+                        onClick={() => setGeneratedAdvisory(a)}
+                      >
+                        <span>
+                          <strong>{a.region}</strong>
+                          <small>{a.target_stakeholder}</small>
+                        </span>
+                        <span>{a.severity}</span>
+                        <span>{a.language.toUpperCase()}</span>
+                        <span>{new Date(a.timestamp).toLocaleDateString()}</span>
+                        <span>
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 600,
+                              padding: '2px 6px',
+                              borderRadius: '999px',
+                              background: badge.bg,
+                              color: badge.color,
+                              border: `1px solid ${badge.border}`,
+                            }}
+                          >
+                            {badge.label}
+                          </span>
+                        </span>
+                        <span className={`hw-status-tag ${a.status}`}>{a.status}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

@@ -17,20 +17,59 @@ type DistrictWeather = {
   wind_speed: number;
   pressure: number;
   category?: string;
+  source?: string;
+  is_fallback?: boolean;
+  success?: boolean;
 };
 
 type DistrictWeatherResponse = {
   districts: DistrictWeather[];
   failed_districts?: { district: string; error: string }[];
+  source?: string;
+  is_fallback?: boolean;
+  has_fallback?: boolean;
+};
+
+type HeatwaveDistrictScreening = {
+  district: string;
+  region_type: 'coastal' | 'plains';
+  tmax_c: number | null;
+  normal_tmax_c: number | null;
+  departure_c: number | null;
+  classification: string;
+  observation_source: string;
+  baseline_source: string | null;
+  is_provisional: boolean;
+  is_fallback: boolean;
+};
+
+type HeatwaveDistrictResponse = {
+  indicator_name: string;
+  screening_disclaimer: string;
+  baseline_source: string | null;
+  is_provisional: boolean;
+  official_imd_normal: boolean;
+  districts: HeatwaveDistrictScreening[];
 };
 
 type LoadStatus = 'loading' | 'ready' | 'empty' | 'error';
+type MapMode = 'temperature' | 'heatwave';
 
 const CATEGORY_COLORS: Record<string, string> = {
   Cool: '#4e7bb0',
   Moderate: '#4f9b78',
   Hot: '#e69538',
   'Very Hot': '#d9584f',
+  'No Data': '#dfe6eb',
+};
+
+const HEATWAVE_COLORS: Record<string, string> = {
+  Normal: '#4f9b78',
+  'Screening Watch (Day 1)': '#e69538',
+  'Heatwave Screening': '#d9584f',
+  'Severe Heatwave Screening': '#991b1b',
+  'Insufficient Data': '#94a3b8',
+  'Excluded (Fallback Data)': '#64748b',
   'No Data': '#dfe6eb',
 };
 
@@ -56,9 +95,9 @@ function getTemperatureCategory(temperature: number): string {
   return 'Very Hot';
 }
 
-function createPopupContent(name: string, weather?: DistrictWeather) {
+function createPopupContent(name: string, weather?: DistrictWeather, heatwave?: HeatwaveDistrictScreening) {
   const wrapper = document.createElement('div');
-  wrapper.style.minWidth = '220px';
+  wrapper.style.minWidth = '240px';
   wrapper.style.fontFamily = 'Manrope, sans-serif';
 
   const heading = document.createElement('div');
@@ -77,14 +116,30 @@ function createPopupContent(name: string, weather?: DistrictWeather) {
   }
 
   const rows: Array<[string, string]> = [
-    ['Temperature', `${weather.temperature.toFixed(1)} °C`],
+    ['Current Temp (2m)', `${weather.temperature.toFixed(1)} °C`],
     ['Apparent temperature', `${weather.apparent_temperature.toFixed(1)} °C`],
     ['Humidity', `${weather.humidity}%`],
     ['Wind speed', `${weather.wind_speed.toFixed(1)} km/h`],
     ['Pressure', `${weather.pressure.toFixed(1)} hPa`],
     ['Timestamp', new Date(weather.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })],
-    ['Category', weather.category || getTemperatureCategory(weather.temperature)],
+    ['Temp Category', weather.category || getTemperatureCategory(weather.temperature)],
   ];
+
+  if (heatwave) {
+    rows.push(
+      ['Daily Tmax (Screening)', heatwave.tmax_c !== null ? `${heatwave.tmax_c.toFixed(1)} °C` : 'Unavailable'],
+      ['Historical Normal Tmax', heatwave.normal_tmax_c !== null ? `${heatwave.normal_tmax_c.toFixed(1)} °C` : 'Unavailable'],
+      ['Departure from Normal', heatwave.departure_c !== null ? `${heatwave.departure_c >= 0 ? '+' : ''}${heatwave.departure_c.toFixed(1)} °C` : 'Unavailable'],
+      ['Screening Category', heatwave.classification],
+      ['Region Type', heatwave.region_type === 'coastal' ? 'Coastal (>=37°C)' : 'Plains (>=40°C)'],
+      ['Observation Source', heatwave.is_fallback ? 'Synthetic fallback (Open-Meteo unavailable)' : heatwave.observation_source],
+      ['Baseline Source', heatwave.baseline_source ? 'Open-Meteo Archive (1991-2020, Provisional)' : 'None loaded'],
+    );
+  } else {
+    rows.push(
+      ['Observation Source', weather.is_fallback ? 'Synthetic fallback (Open-Meteo unavailable)' : 'Open-Meteo live model'],
+    );
+  }
 
   rows.forEach(([label, value]) => {
     const row = document.createElement('div');
@@ -112,8 +167,11 @@ function createPopupContent(name: string, weather?: DistrictWeather) {
 export default function MaharashtraDistrictHeatMap() {
   const mapElement = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<LoadStatus>('loading');
+  const [mapMode, setMapMode] = useState<MapMode>('temperature');
   const [matchCount, setMatchCount] = useState(0);
   const [unavailableCount, setUnavailableCount] = useState(0);
+  const [fallbackCount, setFallbackCount] = useState(0);
+  const [screeningDisclaimer, setScreeningDisclaimer] = useState<string>('');
 
   useEffect(() => {
     const element = mapElement.current;
@@ -126,9 +184,10 @@ export default function MaharashtraDistrictHeatMap() {
     async function loadDistrictMap(targetElement: HTMLDivElement) {
       try {
         const leaflet = await import('leaflet');
-        const [districtResponse, mapResponse] = await Promise.all([
+        const [districtResponse, mapResponse, heatwaveResponse] = await Promise.all([
           fetch(`${API}/weather/districts`, { signal: controller.signal }),
           fetch('/geo/maharashtra-districts.geojson', { signal: controller.signal }),
+          fetch(`${API}/api/heatwave/districts`, { signal: controller.signal }).catch(() => null),
         ]);
 
         if (!districtResponse.ok || !mapResponse.ok) {
@@ -137,6 +196,9 @@ export default function MaharashtraDistrictHeatMap() {
 
         const weatherData = (await districtResponse.json()) as DistrictWeatherResponse;
         const districtGeojson = (await mapResponse.json()) as GeoJsonObject;
+        const heatwaveData = heatwaveResponse && heatwaveResponse.ok
+          ? ((await heatwaveResponse.json()) as HeatwaveDistrictResponse)
+          : null;
 
         if (!Array.isArray(weatherData.districts) || !districtGeojson) {
           throw new Error('District weather data is invalid');
@@ -152,6 +214,17 @@ export default function MaharashtraDistrictHeatMap() {
           }
         });
 
+        const heatwaveByDistrict = new Map<string, HeatwaveDistrictScreening>();
+        if (heatwaveData?.districts) {
+          setScreeningDisclaimer(heatwaveData.screening_disclaimer || '');
+          heatwaveData.districts.forEach((entry) => {
+            const normalized = normalizeDistrictName(entry.district);
+            if (normalized) {
+              heatwaveByDistrict.set(normalized, entry);
+            }
+          });
+        }
+
         const leafletMap = leaflet.map(targetElement, { scrollWheelZoom: false, zoomControl: true });
         map = leafletMap;
         leaflet
@@ -166,8 +239,19 @@ export default function MaharashtraDistrictHeatMap() {
             const value = feature?.properties?.dtname || feature?.properties?.DISTRICT || feature?.properties?.name || '';
             const districtName = normalizeDistrictName(value);
             const weather = weatherByDistrict.get(districtName);
-            const category = weather ? (weather.category || getTemperatureCategory(weather.temperature)) : 'No Data';
-            const fillColor = weather ? CATEGORY_COLORS[category] || CATEGORY_COLORS['No Data'] : CATEGORY_COLORS['No Data'];
+            const heatwave = heatwaveByDistrict.get(districtName);
+
+            let fillColor = CATEGORY_COLORS['No Data'];
+            if (mapMode === 'heatwave' && heatwave) {
+              fillColor = HEATWAVE_COLORS[heatwave.classification] || HEATWAVE_COLORS['No Data'];
+            } else if (weather) {
+              if (weather.is_fallback) {
+                fillColor = '#64748b';
+              } else {
+                const category = weather.category || getTemperatureCategory(weather.temperature);
+                fillColor = CATEGORY_COLORS[category] || CATEGORY_COLORS['No Data'];
+              }
+            }
 
             return {
               color: '#ffffff',
@@ -180,10 +264,14 @@ export default function MaharashtraDistrictHeatMap() {
           onEachFeature: (feature: any, layer: any) => {
             const districtName = normalizeDistrictName(feature?.properties?.dtname || feature?.properties?.DISTRICT || feature?.properties?.name || '');
             const weather = weatherByDistrict.get(districtName);
-            const label = weather ? `${districtName}: ${weather.temperature.toFixed(1)}°C` : `${districtName}: Weather data unavailable`;
+            const heatwave = heatwaveByDistrict.get(districtName);
+            const depText = heatwave && heatwave.departure_c !== null
+              ? ` · Tmax ${heatwave.tmax_c !== null ? heatwave.tmax_c.toFixed(1) : '?'}°C (${heatwave.departure_c >= 0 ? '+' : ''}${heatwave.departure_c.toFixed(1)}°C · ${heatwave.classification})`
+              : '';
+            const label = weather ? `${districtName}: ${weather.temperature.toFixed(1)}°C${depText}` : `${districtName}: Weather data unavailable`;
 
             layer.bindTooltip(label, { direction: 'top', sticky: true, opacity: 0.95 });
-            layer.bindPopup(createPopupContent(districtName, weather), { closeButton: true, minWidth: 220 });
+            layer.bindPopup(createPopupContent(districtName, weather, heatwave), { closeButton: true, minWidth: 240 });
           },
         }).addTo(leafletMap);
 
@@ -199,6 +287,7 @@ export default function MaharashtraDistrictHeatMap() {
 
         setMatchCount(Math.min(uniqueMatches.size, totalDistricts));
         setUnavailableCount(Math.max(totalDistricts - uniqueMatches.size, 0));
+        setFallbackCount(weatherData.districts.filter((d) => d.is_fallback).length);
         setStatus(weatherData.districts.length ? 'ready' : 'empty');
 
         if ((weatherData.failed_districts?.length ?? 0) && weatherData.districts.length === 0) {
@@ -216,21 +305,75 @@ export default function MaharashtraDistrictHeatMap() {
       controller.abort();
       map?.remove();
     };
-  }, []);
+  }, [mapMode]);
 
   return (
     <section className="maharashtra-map-card" aria-label="Maharashtra district temperature map">
       <header className="maharashtra-map-header">
         <div>
-          <span className="section-kicker">DISTRICT WEATHER</span>
+          <span className="section-kicker">DISTRICT WEATHER &amp; HEATWAVE SCREENING</span>
           <h3>Maharashtra District Heat Map</h3>
-          <p>Current weather — Open-Meteo</p>
+          <p>
+            {mapMode === 'heatwave'
+              ? 'District Heatwave Screening Indicator (IMD-criteria-based) · Provisional 1991–2020 Open-Meteo baseline'
+              : 'Current weather — Open-Meteo (with provisional 1991–2020 departure in popup)'}
+          </p>
         </div>
-        {status === 'ready' && (
-          <span className="maharashtra-map-count">
-            {matchCount} of 36 districts matched
-          </span>
-        )}
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div
+            role="group"
+            aria-label="Map display mode"
+            style={{
+              display: 'inline-flex',
+              background: '#e2e8f0',
+              padding: '3px',
+              borderRadius: '8px',
+              gap: '2px',
+            }}
+          >
+            <button
+              type="button"
+              aria-pressed={mapMode === 'temperature'}
+              style={{
+                cursor: 'pointer',
+                padding: '5px 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: 'none',
+                background: mapMode === 'temperature' ? '#12202d' : 'transparent',
+                color: mapMode === 'temperature' ? '#ffffff' : '#334155',
+              }}
+              onClick={() => setMapMode('temperature')}
+            >
+              Live Temperature
+            </button>
+            <button
+              type="button"
+              aria-pressed={mapMode === 'heatwave'}
+              style={{
+                cursor: 'pointer',
+                padding: '5px 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: 'none',
+                background: mapMode === 'heatwave' ? '#991b1b' : 'transparent',
+                color: mapMode === 'heatwave' ? '#ffffff' : '#334155',
+              }}
+              onClick={() => setMapMode('heatwave')}
+            >
+              Heatwave Screening (Provisional)
+            </button>
+          </div>
+          {status === 'ready' && (
+            <span className="maharashtra-map-count">
+              {fallbackCount > 0
+                ? `${matchCount} districts (${Math.max(matchCount - fallbackCount, 0)} live, ${fallbackCount} fallback)`
+                : `${matchCount} of 36 districts live`}
+            </span>
+          )}
+        </div>
       </header>
       <div className="maharashtra-map-stage">
         <div ref={mapElement} className="maharashtra-leaflet-map" aria-label="Map of Maharashtra district temperatures" />
@@ -241,15 +384,26 @@ export default function MaharashtraDistrictHeatMap() {
             {status === 'empty' && 'No weather locations available.'}
           </div>
         )}
-        <aside className="maharashtra-map-legend" aria-label="Temperature categories">
-          <strong>Temperature</strong>
-          {[
-            ['#4e7bb0', '< 25°C', 'Cool'],
-            ['#4f9b78', '25–30°C', 'Moderate'],
-            ['#e69538', '30–35°C', 'Hot'],
-            ['#d9584f', '> 35°C', 'Very Hot'],
-            ['#dfe6eb', 'No data', 'No data'],
-          ].map(([color, range, label]) => (
+        <aside className="maharashtra-map-legend" aria-label="Map categories">
+          <strong>{mapMode === 'heatwave' ? 'Heatwave Screening' : 'Temperature'}</strong>
+          {(mapMode === 'heatwave'
+            ? [
+                ['#4f9b78', 'Normal', 'No threshold met'],
+                ['#e69538', 'Day 1', 'Watch'],
+                ['#d9584f', 'Screening', 'Heatwave'],
+                ['#991b1b', 'Severe', 'Severe'],
+                ['#94a3b8', 'Missing', 'Insufficient'],
+                ['#64748b', 'Excluded', 'Fallback'],
+              ]
+            : [
+                ['#4e7bb0', '< 25°C', 'Cool'],
+                ['#4f9b78', '25–30°C', 'Moderate'],
+                ['#e69538', '30–35°C', 'Hot'],
+                ['#d9584f', '> 35°C', 'Very Hot'],
+                ...(fallbackCount > 0 ? [['#64748b', 'Fallback', 'Synthetic fallback']] : []),
+                ['#dfe6eb', 'No data', 'No data'],
+              ]
+          ).map(([color, range, label]) => (
             <span key={label}>
               <i style={{ backgroundColor: color }} />
               <b>{range}</b> {label}
@@ -258,10 +412,16 @@ export default function MaharashtraDistrictHeatMap() {
         </aside>
       </div>
       <footer className="maharashtra-map-attribution">
-        Weather data: Open-Meteo numerical weather-model data. Each district is represented using a representative coordinate.
+        Live weather: Open-Meteo numerical weather-model data (representative coordinate per district).
+        {screeningDisclaimer ? ` ${screeningDisclaimer}` : ''}
       </footer>
       {status === 'ready' && unavailableCount > 0 && (
         <div className="maharashtra-map-notice">{unavailableCount} district{unavailableCount === 1 ? '' : 's'} have no weather data.</div>
+      )}
+      {status === 'ready' && fallbackCount > 0 && (
+        <div className="maharashtra-map-notice">
+          Open-Meteo was unreachable for {fallbackCount} district{fallbackCount === 1 ? '' : 's'}; displaying synthetic fallback values (not live observations).
+        </div>
       )}
     </section>
   );

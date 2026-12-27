@@ -62,9 +62,9 @@ AUTHORITATIVE_KNOWLEDGE_BASE: list[Document] = [
             "The platform evaluates rainfall and climate deviations using dual unsupervised ML models: "
             "1. Isolation Forest: Recursively partitions multi-dimensional rainfall feature space (rainfall, 7d/14d/30d sums, dry streak, annual anomaly). "
             "Anomalies isolate in fewer tree partitions (shorter path lengths) because extreme meteorological events inhabit low-density regions. "
-            "2. Environmental Autoencoder: A multi-layer perceptron neural network with an 8-4-8 bottleneck architecture. "
-            "Trained on normal multi-scale rainfall dynamics, it flags observations whose Mean Squared Reconstruction Error exceeds the 95th percentile threshold (tau ~ 0.138). "
-            "A dual-model anomaly flag provides high-confidence evidence of significant hydrological disruption."
+            "2. Environmental Autoencoder: A multi-layer perceptron neural network with an 8-4-8 hidden-layer bottleneck architecture (6 -> 8 -> 4 -> 8 -> 6). "
+            "Trained on multi-scale rainfall dynamics, it flags observations whose Mean Squared Reconstruction Error (MSE) exceeds the 95th percentile training threshold (0.1063 in the deployed district artifact). "
+            "A dual-model anomaly flag indicates statistical outlier agreement between both unsupervised models, not an official drought declaration."
         ),
     ),
     Document(
